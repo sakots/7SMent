@@ -1,7 +1,7 @@
 {
   "name": "7sment",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "productName": "7SMent",
   "type": "module",
   "main": "electron/main.js",

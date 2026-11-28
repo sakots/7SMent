@@ -945,6 +945,44 @@ a {
   border-top: 1px solid var(--border);
 }
 
+.picker.help {
+  max-height: 76vh;
+  overflow-y: auto;
+  outline: none;
+}
+
+.help h2 {
+  font-size: 14px;
+  margin: 0;
+  padding: 12px 16px 4px;
+}
+
+.help table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0 0 8px;
+}
+
+.help td {
+  padding: 5px 16px;
+  vertical-align: top;
+}
+
+.help td:first-child {
+  white-space: nowrap;
+  width: 1%;
+}
+
+.help kbd,
+.help code {
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 12px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--code-bg);
+}
+
 .toasts {
   position: fixed;
   right: 16px;

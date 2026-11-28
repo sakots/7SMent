@@ -6,6 +6,7 @@ import { currentView, initialTabs, saveTabs, tabsReducer, type View } from './ap
 import { toastStore } from './app/toast';
 import { GraphView } from './components/GraphView';
 import { HomeView } from './components/HomeView';
+import { HelpModal } from './components/HelpModal';
 import { PageView } from './components/PageView';
 import { Picker, type PickerItem } from './components/Picker';
 import { RightPanel } from './components/RightPanel';
@@ -14,7 +15,14 @@ import { Sidebar } from './components/Sidebar';
 import { fuzzyScore } from './core/fuzzy';
 import { sanitizeTitle } from './core/title';
 
-type Modal = 'switcher' | 'commands' | null;
+type Modal = 'switcher' | 'commands' | 'help' | null;
+
+declare global {
+  interface Window {
+    /** デスクトップアプリ（electron/main.js）がウィンドウを閉じる前に呼び、未保存の内容を書き込む */
+    __7smentFlush?: () => Promise<void>;
+  }
+}
 
 interface Command {
   id: string;
@@ -81,10 +89,12 @@ export function App() {
     const onUnload = () => void store.flush();
     window.addEventListener('focus', onFocus);
     window.addEventListener('beforeunload', onUnload);
+    window.__7smentFlush = () => store.flush();
     return () => {
       offRename();
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('beforeunload', onUnload);
+      delete window.__7smentFlush;
     };
   }, []);
 
@@ -106,6 +116,7 @@ export function App() {
     { id: 'sidebar', label: '左サイドバーの表示切替', run: toggleSidebar },
     { id: 'panel', label: '右パネルの表示切替', run: togglePanel },
     { id: 'theme', label: 'テーマ切替（ダーク / ライト）', run: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')) },
+    { id: 'help', label: 'ヘルプ（ショートカット・記法の一覧）', keys: 'F2', run: () => setModal('help') },
     ...(currentTitle
       ? [
           { id: 'pin', label: store.isPinned(currentTitle) ? 'ピン留めを外す' : 'ピン留めする', run: () => store.togglePin(currentTitle) },
@@ -163,14 +174,24 @@ export function App() {
       else if (e.altKey && !mod && key === 'w') dispatch({ type: 'close', id: tabs.active });
       else if (e.altKey && !mod && e.key === 'ArrowLeft') dispatch({ type: 'back' });
       else if (e.altKey && !mod && e.key === 'ArrowRight') dispatch({ type: 'forward' });
+      else if (!mod && !e.altKey && !e.shiftKey && e.key === 'F2') setModal((m) => (m === 'help' ? null : 'help'));
       else handled = false;
       if (handled) {
         e.preventDefault();
         e.stopPropagation();
       }
     };
+    // F1 はエディタの「[ ] で囲む」に使うため、エディタ外でもブラウザのヘルプを開かせない。
+    // エディタは defaultPrevented のキーを無視するので、エディタの後（バブル段階）で止める。
+    const blockF1 = (e: KeyboardEvent) => {
+      if (e.key === 'F1') e.preventDefault();
+    };
     window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+    window.addEventListener('keydown', blockF1);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('keydown', blockF1);
+    };
   }, [nav, tabs.active]);
 
   if (vault.status === 'needs-permission' || vault.status === 'error' || (vault.status === 'loading' && !vault.storage)) {
@@ -283,6 +304,7 @@ export function App() {
           />
         )}
         {modal === 'commands' && <Picker placeholder="コマンドを入力…" items={commandItems} onClose={() => setModal(null)} />}
+        {modal === 'help' && <HelpModal onClose={() => setModal(null)} />}
 
         <div className="toasts">
           {toasts.map((t) => (

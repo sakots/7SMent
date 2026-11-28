@@ -37,3 +37,28 @@ export function continueList(view: EditorView): boolean {
   }
   return false;
 }
+
+/**
+ * F1: 選択範囲を [ ] で囲んでリンクにする。囲んだ後も中身を選択したままにする。
+ * ブラウザのヘルプは App 側で F1 ごと止めている。
+ */
+export function wrapWithBrackets(view: EditorView): boolean {
+  const { state } = view;
+  if (state.selection.ranges.every((r) => r.empty)) return false;
+  view.dispatch(
+    state.update(
+      state.changeByRange((range) => {
+        if (range.empty) return { range };
+        return {
+          changes: [
+            { from: range.from, insert: '[' },
+            { from: range.to, insert: ']' },
+          ],
+          range: EditorSelection.range(range.anchor + 1, range.head + 1),
+        };
+      }),
+      { scrollIntoView: true, userEvent: 'input' },
+    ),
+  );
+  return true;
+}

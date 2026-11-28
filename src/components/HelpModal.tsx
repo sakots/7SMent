@@ -1,0 +1,79 @@
+import { useEffect, useRef } from 'react';
+
+const SHORTCUTS: Array<[keys: string, action: string]> = [
+  ['F2', 'このヘルプを表示 / 閉じる'],
+  ['Ctrl+O', 'ページを開く / 作成'],
+  ['Ctrl+P', 'コマンドパレット'],
+  ['Ctrl+G', 'グラフビュー'],
+  ['Ctrl+Shift+F', '全文検索'],
+  ['Alt+N', '新規ページ'],
+  ['Alt+D', '今日のノート'],
+  ['Alt+T / Alt+W', '新しいタブ / タブを閉じる'],
+  ['Alt+← / Alt+→', '戻る / 進む'],
+  ['Ctrl+クリック / 中クリック', '新しいタブで開く'],
+  ['F1', '選択範囲を [ ] で囲んでリンクにする'],
+  ['Tab / Shift+Tab', 'インデントを深く / 浅く'],
+  ['Alt+↑ / Alt+↓', '行の入れ替え'],
+  ['Enter', '箇条書き・チェックボックス・字下げを次の行に引き継ぐ'],
+  ['Ctrl+F', 'ページ内検索'],
+];
+
+const NOTATION: Array<[syntax: string, meaning: string]> = [
+  ['[[ページ]] / [ページ]', 'ページへのリンク'],
+  ['[[ページ|別名]]', '別名で表示するリンク'],
+  ['#タグ', 'タグ（タグ名のページへのリンク）'],
+  ['[https://... ラベル]', 'ラベル付き外部リンク'],
+  ['**太字** / [* 太字]', '太字'],
+  ['- [ ] タスク', 'チェックボックス'],
+];
+
+/** F2 で開くショートカット・記法の一覧 */
+export function HelpModal({ onClose }: { onClose(): void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => ref.current?.focus(), []);
+
+  return (
+    <div className="modal-backdrop" onMouseDown={onClose}>
+      <div
+        className="picker help"
+        ref={ref}
+        tabIndex={-1}
+        onMouseDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            onClose();
+          }
+        }}
+      >
+        <h2>キーボードショートカット</h2>
+        <table>
+          <tbody>
+            {SHORTCUTS.map(([keys, action]) => (
+              <tr key={keys}>
+                <td>
+                  <kbd>{keys}</kbd>
+                </td>
+                <td>{action}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <h2>主な記法</h2>
+        <table>
+          <tbody>
+            {NOTATION.map(([syntax, meaning]) => (
+              <tr key={syntax}>
+                <td>
+                  <code>{syntax}</code>
+                </td>
+                <td>{meaning}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div className="picker-hint muted">macOS では Ctrl の代わりに Cmd も使えます ・ Esc / F2: 閉じる</div>
+      </div>
+    </div>
+  );
+}

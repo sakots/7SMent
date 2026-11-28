@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { titleKey } from '../core/title';
 import { linkCompletion } from './completion';
 import { type PreviewContext, livePreview, refreshPreview } from './livePreview';
-import { continueList } from './outline';
+import { continueList, wrapWithBrackets } from './outline';
 
 /** 他のコンポーネントから編集位置を指定するためのイベント */
 export const REVEAL_EVENT = '7sment:reveal';
@@ -63,7 +63,7 @@ export function Editor({ title, content, version, ctx, onChange }: Props) {
         autocompletion({ override: [linkCompletion(stableCtx.titles)], icons: false }),
         search({ top: true }),
         highlightSelectionMatches(),
-        keymap.of([{ key: 'Enter', run: continueList }, indentWithTab, ...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
+        keymap.of([{ key: 'Enter', run: continueList }, { key: 'F1', run: wrapWithBrackets }, indentWithTab, ...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
         livePreview(stableCtx),
         placeholder('ここに書く…  [[リンク]]・[リンク]・#タグ'),
         EditorView.updateListener.of((u) => {

@@ -26,14 +26,24 @@ npm run app           # dist/ にビルドしてから Electron のウィンド�
 
 - 初回の起動時に Electron 本体（約 100MB）を自動でダウンロードします。
 - 画面は `app://7sment/` として読み込むため、ブラウザ版（`localhost`）とは保管庫が別になります。ブラウザ版のページを移すには、ブラウザ版で「Scrapbox 書出」した JSON をデスクトップアプリで「Scrapbox 取込」するか、両方で同じローカルフォルダを開いてください。
-- ブラウザ内保管庫・設定・開いていたタブは `%APPDATA%\7sment`（macOS: `~/Library/Application Support/7sment`、Linux: `~/.config/7sment`）に保存されます。
+- ブラウザ内保管庫・設定・開いていたタブは `%APPDATA%\7SMent`（macOS: `~/Library/Application Support/7SMent`、Linux: `~/.config/7SMent`）に保存されます。`npm run app` とインストールしたアプリで同じ場所を使います。
 - 一度開いたフォルダは、再起動後も「フォルダに再接続」を押さずにそのまま開きます。
 - 外部リンクは既定のブラウザで開きます。
 - ウィンドウを閉じるときは、書き込み待ちの内容を保存してから閉じます。
 - 同時に起動できるのは 1 つだけです（2 つ目の起動は既存のウィンドウを前面に出します）。
 - Windows / Linux ではメニューバーを表示しません（Alt+N などのショートカットと衝突するため）。そのため Ctrl+R（再読み込み）や開発者ツールは使えません。macOS ではコピー・貼り付け用に編集メニューだけ表示します。
 - `npm run app` は型チェックをせずにビルドします。コードを変更したときは `npm run typecheck` で確認してください。
-- インストーラ（.exe など）の作成には対応していません。
+
+### Windows 用インストーラの作成
+
+```sh
+npm run installer     # 型チェック・ビルド後に release/7SMent-Setup-<version>.exe を作成
+```
+
+- インストール先を選べるインストーラ（NSIS）です。アンインストールは Windows の「アプリ」設定から行えます。
+- コード署名をしていないため、初回の実行時に Windows SmartScreen の警告が出ます（「詳細情報」→「実行」で起動できます）。
+- アイコンは Electron の標準アイコンです。
+- 設定は `electron-builder.yml` にあります。
 
 | コマンド | 内容 |
 |---|---|
@@ -41,6 +51,7 @@ npm run app           # dist/ にビルドしてから Electron のウィンド�
 | `npm run build` | 型チェック後に `dist/` へ本番ビルド |
 | `npm run preview` | ビルド結果をローカルで確認 |
 | `npm run app` | デスクトップアプリ（Electron）として起動 |
+| `npm run installer` | Windows 用インストーラを `release/` に作成 |
 | `npm run typecheck` | 型チェックのみ |
 | `npm test` | パーサ・リンク索引のテスト |
 

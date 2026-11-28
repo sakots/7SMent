@@ -6,7 +6,15 @@ Scrapbox の「`[リンク]` だけで気軽につながるページ・カード
 
 TypeScript + React + CodeMirror 6 で作られたアプリで、サーバーは不要です。ブラウザでも、デスクトップアプリ（Electron）としても使えます。
 
-## 起動方法
+## インストール（Windows）
+
+[リリースページ](https://github.com/tempuraneco/7SMent/releases/latest) から `7SMent-Setup-<バージョン>.exe` をダウンロードして実行します。
+
+- コード署名をしていないため、初回の実行時に Windows SmartScreen の警告が出ます（「詳細情報」→「実行」で起動できます）。
+- 新しいバージョンは、新しいインストーラをそのまま実行すれば上書きで更新できます。データ（`%APPDATA%\7SMent`）はそのまま残ります。
+- 自動アップデートには対応していません。
+
+## ソースから起動
 
 Node.js（LTS）が必要です。このリポジトリでは [mise](https://mise.jdx.dev/) で Node のバージョンを固定しています（`mise.toml`）。
 
@@ -17,6 +25,16 @@ npm run dev           # http://localhost:5173 を開く
 ```
 
 mise を使う場合、`npm` は `mise exec -- npm ...` で実行するか、シェルで mise を有効にしてから実行してください。
+
+| コマンド | 内容 |
+|---|---|
+| `npm run dev` | 開発サーバーを起動 |
+| `npm run build` | 型チェック後に `dist/` へ本番ビルド |
+| `npm run preview` | ビルド結果をローカルで確認 |
+| `npm run app` | デスクトップアプリ（Electron）として起動 |
+| `npm run installer` | Windows 用インストーラを `release/` に作成 |
+| `npm run typecheck` | 型チェックのみ |
+| `npm test` | パーサ・リンク索引のテスト |
 
 ### デスクトップアプリとして起動
 
@@ -45,15 +63,17 @@ npm run installer     # 型チェック・ビルド後に release/7SMent-Setup-<
 - アイコンは `build/icon.ico`（インストーラ・exe 用、16〜256px）と `build/icon.png`（1024px、`npm run app` のウィンドウ用）です。ブラウザ版のタブには `public/favicon.png` を使います。
 - 設定は `electron-builder.yml` にあります。
 
-| コマンド | 内容 |
-|---|---|
-| `npm run dev` | 開発サーバーを起動 |
-| `npm run build` | 型チェック後に `dist/` へ本番ビルド |
-| `npm run preview` | ビルド結果をローカルで確認 |
-| `npm run app` | デスクトップアプリ（Electron）として起動 |
-| `npm run installer` | Windows 用インストーラを `release/` に作成 |
-| `npm run typecheck` | 型チェックのみ |
-| `npm test` | パーサ・リンク索引のテスト |
+### リリースの手順
+
+```sh
+npm version 0.3.0 --no-git-tag-version   # package.json と package-lock.json のバージョンを上げる
+git commit -am "0.3.0"
+git tag -a v0.3.0 -m "7SMent 0.3.0"
+git push origin main v0.3.0
+npm run installer                          # release/7SMent-Setup-0.3.0.exe を作成
+```
+
+GitHub の Releases でタグ `v0.3.0` のリリースを作り、`release/7SMent-Setup-0.3.0.exe` をアップロードします。インストーラのファイル名はバージョンから決まるので、ビルドの前にバージョンを上げてください。
 
 ## 保管庫（データの保存先）
 

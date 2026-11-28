@@ -56,6 +56,10 @@ export class FsStorage implements VaultStorage {
     await this.write(path, data);
   }
 
+  async removeAsset(path: string): Promise<void> {
+    await this.remove(path);
+  }
+
   async remove(path: string): Promise<void> {
     try {
       const [dir, name] = await this.locate(path, false);

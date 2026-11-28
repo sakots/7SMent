@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { deletePageWithConfirm } from '../app/actions';
 import { useNav } from '../app/nav';
 import { useStore } from '../app/store';
 import { toast } from '../app/toast';
@@ -56,12 +57,6 @@ export function PageView({ title }: { title: string }) {
     }
   };
 
-  const remove = async () => {
-    if (!page || !confirm(`「${page.title}」を削除しますか？`)) return;
-    await store.deletePage(page.title);
-    nav.open({ kind: 'home' });
-  };
-
   const direct = store.index.direct(displayTitle);
   const twoHop = store.index.twoHop(displayTitle);
   const pinned = store.isPinned(displayTitle);
@@ -90,7 +85,7 @@ export function PageView({ title }: { title: string }) {
               <button className={`icon-button${pinned ? ' on' : ''}`} title={pinned ? 'ピン留めを外す' : 'ピン留め'} onClick={() => store.togglePin(page.title)}>
                 📌
               </button>
-              <button className="icon-button" title="削除" onClick={() => void remove()}>
+              <button className="icon-button" title="削除" onClick={() => void deletePageWithConfirm(nav, page.title)}>
                 🗑
               </button>
             </>

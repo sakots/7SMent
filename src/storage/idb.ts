@@ -57,6 +57,10 @@ export class IdbStorage implements VaultStorage {
     await run('assets', 'readwrite', (s) => s.put(data, path));
   }
 
+  async removeAsset(path: string): Promise<void> {
+    await run('assets', 'readwrite', (s) => s.delete(path));
+  }
+
   async remove(path: string): Promise<void> {
     await run('files', 'readwrite', (s) => s.delete(path));
   }

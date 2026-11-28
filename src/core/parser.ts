@@ -450,16 +450,28 @@ export interface LinkOccurrence {
   line: number;
 }
 
-export function extractLinks(content: string): LinkOccurrence[] {
+/** 行の種類を見て、インライン記法を解釈する行のトークンを順に返す */
+function* contentTokens(content: string): Generator<[InlineToken, number]> {
   const lines = content.split('\n');
   const infos = analyzeLines(lines);
+  for (let idx = 0; idx < lines.length; idx++) {
+    if (!hasInline(infos[idx])) continue;
+    for (const t of tokenizeInline(lines[idx].slice(infos[idx].prefixLen), infos[idx].prefixLen)) yield [t, idx];
+  }
+}
+
+export function extractLinks(content: string): LinkOccurrence[] {
   const out: LinkOccurrence[] = [];
-  infos.forEach((info, idx) => {
-    if (!hasInline(info)) return;
-    for (const t of tokenizeInline(lines[idx].slice(info.prefixLen), info.prefixLen)) {
-      if (t.target && LINK_TYPES[t.type]) out.push({ target: t.target, tag: t.type === 'tag', line: idx });
-    }
-  });
+  for (const [t, line] of contentTokens(content)) {
+    if (t.target && LINK_TYPES[t.type]) out.push({ target: t.target, tag: t.type === 'tag', line });
+  }
+  return out;
+}
+
+/** 画像の参照（`![[画像.png]]`・`![](画像.png)`・`[画像.png]` など。コードブロック内は除く） */
+export function extractImages(content: string): string[] {
+  const out: string[] = [];
+  for (const [t] of contentTokens(content)) if (t.type === 'image' && t.src) out.push(t.src);
   return out;
 }
 

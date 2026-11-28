@@ -29,6 +29,15 @@ export function openRandomPage(nav: Nav): void {
   if (titles.length > 0) nav.openPage(titles[Math.floor(Math.random() * titles.length)]);
 }
 
+/** 確認してからページを削除する。このページだけが使っている画像も一緒に消す */
+export async function deletePageWithConfirm(nav: Nav, title: string): Promise<void> {
+  const images = store.imagesOnlyIn(title).length;
+  const note = images > 0 ? `\nこのページだけで使っている画像 ${images} 件も削除します。` : '';
+  if (!confirm(`「${title}」を削除しますか？${note}`)) return;
+  await store.deletePage(title);
+  nav.open({ kind: 'home' });
+}
+
 export function importScrapboxFile(): void {
   const input = document.createElement('input');
   input.type = 'file';

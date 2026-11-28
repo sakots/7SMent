@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useState, useSyncExternalStore } from 'react';
-import { applyTheme, exportScrapboxFile, importScrapboxFile, loadTheme, newPage, openDailyNote, openRandomPage, type Theme } from './app/actions';
+import { applyTheme, deletePageWithConfirm, exportScrapboxFile, importScrapboxFile, loadTheme, newPage, openDailyNote, openRandomPage, type Theme } from './app/actions';
 import { type Nav, NavContext } from './app/nav';
 import { store, useStore } from './app/store';
 import { currentView, initialTabs, saveTabs, tabsReducer, type View } from './app/tabs';
@@ -123,9 +123,7 @@ export function App() {
           {
             id: 'delete',
             label: 'このページを削除',
-            run: () => {
-              if (confirm(`「${currentTitle}」を削除しますか？`)) void store.deletePage(currentTitle).then(() => nav.open({ kind: 'home' }));
-            },
+            run: () => void deletePageWithConfirm(nav, currentTitle),
           },
         ]
       : []),

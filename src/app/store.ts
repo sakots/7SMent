@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { isImagePath, renameInContent } from '../core/parser';
+import { extractImages, isImagePath, renameInContent } from '../core/parser';
 import { dirOf, sanitizeTitle, titleFromPath, titleKey } from '../core/title';
 import { VaultIndex, type Page } from '../core/vault';
 import { FsStorage } from '../storage/fs';
@@ -304,9 +304,24 @@ class VaultStore {
     return null;
   }
 
+  /** このページだけが使っている保管庫内の画像（ページを削除すると一緒に消える） */
+  imagesOnlyIn(title: string): string[] {
+    const page = this.index.get(title);
+    if (!page) return [];
+    const mine = this.imagesOf(page.content);
+    for (const other of this.index.pages.values()) {
+      if (other.path === page.path) continue;
+      for (const p of this.imagesOf(other.content)) mine.delete(p);
+      if (mine.size === 0) break;
+    }
+    return [...mine];
+  }
+
   async deletePage(title: string): Promise<void> {
     const page = this.index.get(title);
-    if (!page || !this.storage) return;
+    const storage = this.storage;
+    if (!page || !storage) return;
+    const images = this.imagesOnlyIn(page.title);
     clearTimeout(this.timers.get(page.path));
     this.timers.delete(page.path);
     this.dirty.delete(page.path);
@@ -315,9 +330,13 @@ class VaultStore {
     delete this.meta.created[key];
     this.meta.pinned = this.meta.pinned.filter((k) => k !== key);
     this.saveMetaSoon();
+    for (const p of images) this.forgetAsset(p);
     this.emit();
     try {
-      await this.storage.remove(page.path);
+      await storage.remove(page.path);
+      // 貼り付けた直後の画像は書き込み完了を待ってから消す
+      await Promise.all(this.assetWrites);
+      await Promise.all(images.map((p) => storage.removeAsset(p)));
     } catch (e) {
       toast(`削除に失敗しました: ${e}`, true);
     }
@@ -452,9 +471,8 @@ class VaultStore {
     return path;
   }
 
-  /** 画像の URL（保管庫内の画像は Blob URL を遅延生成） */
-  assetUrl(ref: string): string | undefined {
-    if (/^(https?:|data:|blob:)/i.test(ref)) return ref;
+  /** 画像の参照（`画像.png`・`sub/画像.png`・URL エンコード）を保管庫内のパスにする */
+  private resolveAsset(ref: string): string | undefined {
     let clean = ref;
     try {
       clean = decodeURIComponent(ref);
@@ -462,7 +480,33 @@ class VaultStore {
       // そのまま使う
     }
     clean = clean.replace(/^\.?\//, '').toLowerCase();
-    const path = this.assets.get(clean) ?? this.assets.get(clean.slice(clean.lastIndexOf('/') + 1));
+    return this.assets.get(clean) ?? this.assets.get(clean.slice(clean.lastIndexOf('/') + 1));
+  }
+
+  private imagesOf(content: string): Set<string> {
+    const out = new Set<string>();
+    for (const ref of extractImages(content)) {
+      const path = /^(https?:|data:|blob:)/i.test(ref) ? undefined : this.resolveAsset(ref);
+      if (path) out.add(path);
+    }
+    return out;
+  }
+
+  private forgetAsset(path: string): void {
+    for (const [k, v] of this.assets) if (v === path) this.assets.delete(k);
+    // ファイル名だけの参照先を、同名の別フォルダの画像に付け替える
+    const base = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
+    const other = [...this.assets.values()].find((v) => v.toLowerCase().endsWith(`/${base}`));
+    if (other) this.assets.set(base, other);
+    const url = this.assetUrls.get(path);
+    if (url) URL.revokeObjectURL(url);
+    this.assetUrls.delete(path);
+  }
+
+  /** 画像の URL（保管庫内の画像は Blob URL を遅延生成） */
+  assetUrl(ref: string): string | undefined {
+    if (/^(https?:|data:|blob:)/i.test(ref)) return ref;
+    const path = this.resolveAsset(ref);
     const storage = this.storage;
     if (!path || !storage) return undefined;
     if (this.assetUrls.has(path)) return this.assetUrls.get(path) ?? undefined;

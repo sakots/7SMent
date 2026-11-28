@@ -33,6 +33,8 @@ function createWindow() {
     title: '7SMent',
     backgroundColor: '#1e1f22',
     show: false,
+    // インストール版は exe に埋め込んだアイコンを使う。npm run app のときだけ指定する
+    icon: app.isPackaged ? undefined : path.join(import.meta.dirname, '..', 'build', 'icon.png'),
   });
   win.once('ready-to-show', () => win.show());
 

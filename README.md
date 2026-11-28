@@ -42,7 +42,7 @@ npm run installer     # 型チェック・ビルド後に release/7SMent-Setup-<
 
 - インストール先を選べるインストーラ（NSIS）です。アンインストールは Windows の「アプリ」設定から行えます。
 - コード署名をしていないため、初回の実行時に Windows SmartScreen の警告が出ます（「詳細情報」→「実行」で起動できます）。
-- アイコンは Electron の標準アイコンです。
+- アイコンは `build/icon.ico`（インストーラ・exe 用、16〜256px）と `build/icon.png`（1024px、`npm run app` のウィンドウ用）です。ブラウザ版のタブには `public/favicon.png` を使います。
 - 設定は `electron-builder.yml` にあります。
 
 | コマンド | 内容 |
@@ -154,6 +154,10 @@ F1 はブラウザのヘルプを開かないように止めています。ヘ�
 ## ソース構成
 
 ```
+build/
+  icon.ico / icon.png   アプリのアイコン
+public/
+  favicon.png      ブラウザ版のタブのアイコン
 electron/
   main.js          デスクトップアプリのメインプロセス（dist/ の配信、外部リンク、終了時の保存）
 src/

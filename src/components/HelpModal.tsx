@@ -16,6 +16,7 @@ const SHORTCUTS: Array<[keys: string, action: string]> = [
   ['Alt+↑ / Alt+↓', '行の入れ替え'],
   ['Enter', '箇条書き・チェックボックス・字下げを次の行に引き継ぐ'],
   ['Ctrl+F', 'ページ内検索'],
+  ['Ctrl+V / ドラッグ＆ドロップ', '画像を保管庫に保存して埋め込む'],
 ];
 
 const NOTATION: Array<[syntax: string, meaning: string]> = [

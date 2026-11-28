@@ -7,10 +7,13 @@ let dbPromise: Promise<IDBDatabase> | null = null;
 function db(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
   const { promise, resolve, reject } = Promise.withResolvers<IDBDatabase>();
-  const req = indexedDB.open(DB_NAME, 1);
+  const req = indexedDB.open(DB_NAME, 2);
   req.onupgradeneeded = () => {
-    req.result.createObjectStore('files', { keyPath: 'path' });
-    req.result.createObjectStore('kv');
+    const names = req.result.objectStoreNames;
+    if (!names.contains('files')) req.result.createObjectStore('files', { keyPath: 'path' });
+    if (!names.contains('kv')) req.result.createObjectStore('kv');
+    // v2: 画像（パス → Blob）
+    if (!names.contains('assets')) req.result.createObjectStore('assets');
   };
   req.onsuccess = () => resolve(req.result);
   req.onerror = () => reject(req.error);
@@ -18,7 +21,7 @@ function db(): Promise<IDBDatabase> {
   return promise;
 }
 
-async function run<T>(store: 'files' | 'kv', mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+async function run<T>(store: 'files' | 'kv' | 'assets', mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const d = await db();
   const { promise, resolve, reject } = Promise.withResolvers<T>();
   const req = fn(d.transaction(store, mode).objectStore(store));
@@ -42,11 +45,16 @@ export class IdbStorage implements VaultStorage {
 
   async loadAll(): Promise<{ files: StoredFile[]; assets: string[] }> {
     const files = await run<StoredFile[]>('files', 'readonly', (s) => s.getAll());
-    return { files, assets: [] };
+    const assets = await run('assets', 'readonly', (s) => s.getAllKeys());
+    return { files, assets: assets.map(String) };
   }
 
   async write(path: string, content: string): Promise<void> {
     await run('files', 'readwrite', (s) => s.put({ path, content, updated: Date.now() } satisfies StoredFile));
+  }
+
+  async writeAsset(path: string, data: Blob): Promise<void> {
+    await run('assets', 'readwrite', (s) => s.put(data, path));
   }
 
   async remove(path: string): Promise<void> {
@@ -61,7 +69,7 @@ export class IdbStorage implements VaultStorage {
     await kvSet('meta', meta);
   }
 
-  async readAsset(): Promise<Blob | null> {
-    return null;
+  async readAsset(path: string): Promise<Blob | null> {
+    return (await run<Blob | undefined>('assets', 'readonly', (s) => s.get(path))) ?? null;
   }
 }

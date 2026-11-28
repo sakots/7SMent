@@ -44,12 +44,16 @@ export class FsStorage implements VaultStorage {
     return [dir, parts[parts.length - 1]];
   }
 
-  async write(path: string, content: string): Promise<void> {
+  async write(path: string, content: string | Blob): Promise<void> {
     const [dir, name] = await this.locate(path, true);
     const handle = await dir.getFileHandle(name, { create: true });
     const writable = await handle.createWritable();
     await writable.write(content);
     await writable.close();
+  }
+
+  async writeAsset(path: string, data: Blob): Promise<void> {
+    await this.write(path, data);
   }
 
   async remove(path: string): Promise<void> {

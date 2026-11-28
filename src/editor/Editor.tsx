@@ -7,6 +7,7 @@ import { EditorView, drawSelection, dropCursor, keymap, placeholder } from '@cod
 import { useEffect, useMemo, useRef } from 'react';
 import { titleKey } from '../core/title';
 import { linkCompletion } from './completion';
+import { imagePaste } from './imagePaste';
 import { type PreviewContext, livePreview, refreshPreview } from './livePreview';
 import { continueList, wrapWithBrackets } from './outline';
 
@@ -43,6 +44,7 @@ export function Editor({ title, content, version, ctx, onChange }: Props) {
       navigate: (t, n) => ctxRef.current.navigate(t, n),
       openUrl: (u) => ctxRef.current.openUrl(u),
       assetUrl: (r) => ctxRef.current.assetUrl(r),
+      saveImage: (d, n) => ctxRef.current.saveImage(d, n),
       titles: () => ctxRef.current.titles(),
     }),
     [],
@@ -65,6 +67,7 @@ export function Editor({ title, content, version, ctx, onChange }: Props) {
         highlightSelectionMatches(),
         keymap.of([{ key: 'Enter', run: continueList }, { key: 'F1', run: wrapWithBrackets }, indentWithTab, ...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
         livePreview(stableCtx),
+        imagePaste(stableCtx),
         placeholder('ここに書く…  [[リンク]]・[リンク]・#タグ'),
         EditorView.updateListener.of((u) => {
           if (u.docChanged) onChangeRef.current(u.state.doc.toString());

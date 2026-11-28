@@ -34,6 +34,7 @@ export function PageView({ title }: { title: string }) {
     navigate: (t, newTab) => nav.openPage(t, newTab),
     openUrl: (u) => window.open(u, '_blank', 'noopener'),
     assetUrl: (r) => store.assetUrl(r),
+    saveImage: (d, n) => store.addImage(d, n),
     titles: () => store.titles(),
   };
 

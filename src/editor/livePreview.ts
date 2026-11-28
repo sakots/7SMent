@@ -10,6 +10,8 @@ export interface PreviewContext {
   navigate(title: string, newTab: boolean): void;
   openUrl(url: string): void;
   assetUrl(ref: string): string | undefined;
+  /** 画像を保管庫に保存し、埋め込みに使うファイル名を返す（imagePaste が使う） */
+  saveImage(data: Blob, fileName?: string): string | null;
   titles(): string[];
 }
 

@@ -14,8 +14,11 @@ export interface VaultMeta {
 export interface VaultStorage {
   readonly kind: 'idb' | 'fs';
   readonly name: string;
+  /** assets: 保管庫内の画像のパス */
   loadAll(): Promise<{ files: StoredFile[]; assets: string[] }>;
   write(path: string, content: string): Promise<void>;
+  /** 貼り付け・ドロップされた画像を保存する */
+  writeAsset(path: string, data: Blob): Promise<void>;
   remove(path: string): Promise<void>;
   readMeta(): Promise<VaultMeta | null>;
   writeMeta(meta: VaultMeta): Promise<void>;

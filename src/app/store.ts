@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { renameInContent } from '../core/parser';
+import { isImagePath, renameInContent } from '../core/parser';
 import { dirOf, sanitizeTitle, titleFromPath, titleKey } from '../core/title';
 import { VaultIndex, type Page } from '../core/vault';
 import { FsStorage } from '../storage/fs';
@@ -11,6 +11,16 @@ import { WELCOME_PAGES } from './welcome';
 export type VaultStatus = 'loading' | 'ready' | 'needs-permission' | 'error';
 
 const WRITE_DELAY = 400;
+
+const IMAGE_MIME_EXT: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+  'image/svg+xml': 'svg',
+  'image/bmp': 'bmp',
+  'image/avif': 'avif',
+};
 
 interface ScrapboxPage {
   title: string;
@@ -35,6 +45,7 @@ class VaultStore {
   private metaTimer: number | undefined;
   private assets = new Map<string, string>();
   private assetUrls = new Map<string, string | null>();
+  private assetWrites = new Set<Promise<void>>();
   private pendingHandle: FileSystemDirectoryHandle | null = null;
   private refreshing = false;
   private initPromise: Promise<void> | null = null;
@@ -142,11 +153,7 @@ class VaultStore {
       for (const url of this.assetUrls.values()) if (url) URL.revokeObjectURL(url);
       this.assetUrls.clear();
       this.assets.clear();
-      for (const p of assets) {
-        this.assets.set(p.toLowerCase(), p);
-        const base = p.slice(p.lastIndexOf('/') + 1).toLowerCase();
-        if (!this.assets.has(base)) this.assets.set(base, p);
-      }
+      for (const p of assets) this.registerAsset(p);
       if (storage.kind === 'idb' && files.length === 0 && !(await kvGet<boolean>('seeded'))) {
         await kvSet('seeded', true);
         const now = Date.now();
@@ -351,6 +358,7 @@ class VaultStore {
 
   async flush(): Promise<void> {
     await Promise.all([...this.dirty.keys()].map((p) => this.flushPath(p)));
+    await Promise.all(this.assetWrites);
     if (this.metaTimer) {
       clearTimeout(this.metaTimer);
       this.metaTimer = undefined;
@@ -400,6 +408,48 @@ class VaultStore {
     } finally {
       this.refreshing = false;
     }
+  }
+
+  private registerAsset(path: string): void {
+    this.assets.set(path.toLowerCase(), path);
+    const base = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
+    if (!this.assets.has(base)) this.assets.set(base, path);
+  }
+
+  /**
+   * 貼り付け・ドロップされた画像を保管庫の直下に保存し、`![[...]]` に使うファイル名を返す。
+   * 名前は Obsidian と同じく貼り付けなら「Pasted image YYYYMMDDHHmmss.png」、ドロップなら元のファイル名。
+   * 表示はすぐに Blob URL で行い、書き込みは裏で進める（flush で待つ）。
+   */
+  addImage(data: Blob, fileName?: string): string | null {
+    const storage = this.storage;
+    if (!storage) return null;
+    let stem: string;
+    let ext: string | undefined;
+    if (fileName && isImagePath(fileName)) {
+      const dot = fileName.lastIndexOf('.');
+      stem = fileName.slice(0, dot);
+      ext = fileName.slice(dot + 1).toLowerCase();
+    } else {
+      const d = new Date();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      stem = `Pasted image ${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+      ext = IMAGE_MIME_EXT[data.type];
+    }
+    if (!ext) return null;
+    // ファイル名に使えない文字と、リンク記法を壊す文字を置き換える
+    stem = stem.replace(/[\\/:*?"<>|[\]#^]/g, '-').trim() || 'image';
+    let path = `${stem}.${ext}`;
+    for (let n = 1; this.assets.has(path.toLowerCase()); n++) path = `${stem} ${n}.${ext}`;
+
+    this.registerAsset(path);
+    this.assetUrls.set(path, URL.createObjectURL(data));
+    const write = storage
+      .writeAsset(path, data)
+      .catch((e) => toast(`画像の保存に失敗しました: ${path} (${e})`, true))
+      .finally(() => this.assetWrites.delete(write));
+    this.assetWrites.add(write);
+    return path;
   }
 
   /** 画像の URL（保管庫内の画像は Blob URL を遅延生成） */

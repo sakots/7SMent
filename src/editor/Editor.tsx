@@ -60,6 +60,8 @@ export function Editor({ title, content, version, ctx, onChange }: Props) {
         EditorView.lineWrapping,
         indentUnit.of('\t'),
         EditorState.tabSize.of(4),
+        // Ctrl（macOS は Cmd）+ クリック / ドラッグで選択範囲を追加できるようにする
+        EditorState.allowMultipleSelections.of(true),
         EditorState.languageData.of(() => [{ closeBrackets: { brackets: ['(', '[', '{', '`'] } }]),
         closeBrackets(),
         autocompletion({ override: [linkCompletion(stableCtx.titles)], icons: false }),

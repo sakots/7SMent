@@ -3,6 +3,7 @@ import { useStore } from '../app/store';
 import { useNav } from '../app/nav';
 import { titleKey } from '../core/title';
 import type { Page } from '../core/vault';
+import { ConflictSummary } from './ConflictPanel';
 import { PageCard } from './PageCard';
 
 type SortKey = 'updated' | 'created' | 'title' | 'links';
@@ -56,6 +57,7 @@ export function HomeView() {
           ＋ 新規ページ
         </button>
       </div>
+      <ConflictSummary />
       <div className="card-grid">
         {pinned.map((p) => (
           <PageCard key={p.path} page={p} pinned />

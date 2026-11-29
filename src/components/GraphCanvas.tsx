@@ -205,12 +205,40 @@ export function GraphCanvas({ data, current, filter, compact, onOpen }: Props) {
       return best;
     };
 
+    // 2 本指のピンチで拡大縮小（指の中点の位置を保つ）
+    const pointers = new Map<number, { x: number; y: number }>();
+    let pinch: { d: number; k: number; wx: number; wy: number } | null = null;
+    const pinchPoint = () => {
+      const [a, b] = [...pointers.values()];
+      const rect = canvas.getBoundingClientRect();
+      return { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2 - rect.left, my: (a.y + b.y) / 2 - rect.top };
+    };
+
     const onDown = (e: PointerEvent) => {
       canvas.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size >= 2) {
+        drag = null;
+        if (pointers.size === 2) {
+          const p = pinchPoint();
+          const [wx, wy] = toWorld(p.mx, p.my);
+          pinch = { d: Math.max(p.d, 1), k: view.k, wx, wy };
+        }
+        return;
+      }
       drag = { node: hit(e), sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y, moved: false };
       start(drag.node ? 0.3 : 0);
     };
     const onMove = (e: PointerEvent) => {
+      if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch && pointers.size >= 2) {
+        const p = pinchPoint();
+        view.k = Math.min(4, Math.max(0.15, (pinch.k * p.d) / pinch.d));
+        view.x = p.mx - width / 2 - pinch.wx * view.k;
+        view.y = p.my - height / 2 - pinch.wy * view.k;
+        start();
+        return;
+      }
       if (drag) {
         const dx = e.clientX - drag.sx;
         const dy = e.clientY - drag.sy;
@@ -236,6 +264,8 @@ export function GraphCanvas({ data, current, filter, compact, onOpen }: Props) {
       }
     };
     const onUp = (e: PointerEvent) => {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) pinch = null;
       const d = drag;
       drag = null;
       if (d && !d.moved && d.node) propsRef.current.onOpen(d.node.title, e.ctrlKey || e.metaKey);
@@ -260,6 +290,7 @@ export function GraphCanvas({ data, current, filter, compact, onOpen }: Props) {
     canvas.addEventListener('pointerdown', onDown);
     canvas.addEventListener('pointermove', onMove);
     canvas.addEventListener('pointerup', onUp);
+    canvas.addEventListener('pointercancel', onUp);
     canvas.addEventListener('pointerleave', onLeave);
     canvas.addEventListener('wheel', onWheel, { passive: false });
     start(1);
@@ -270,6 +301,7 @@ export function GraphCanvas({ data, current, filter, compact, onOpen }: Props) {
       canvas.removeEventListener('pointerdown', onDown);
       canvas.removeEventListener('pointermove', onMove);
       canvas.removeEventListener('pointerup', onUp);
+      canvas.removeEventListener('pointercancel', onUp);
       canvas.removeEventListener('pointerleave', onLeave);
       canvas.removeEventListener('wheel', onWheel);
     };

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useReducer, useState, useSyncExternalStore } from 'react';
+import { App as NativeApp } from '@capacitor/app';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { applyTheme, deletePageWithConfirm, exportScrapboxFile, importScrapboxFile, loadTheme, newPage, openDailyNote, openRandomPage, type Theme } from './app/actions';
 import { type Nav, NavContext } from './app/nav';
 import { store, useStore } from './app/store';
@@ -14,8 +15,20 @@ import { SearchView } from './components/SearchView';
 import { Sidebar } from './components/Sidebar';
 import { fuzzyScore } from './core/fuzzy';
 import { sanitizeTitle } from './core/title';
+import { isAndroid } from './platform';
+import { INTERNAL_VAULT_NAME } from './storage/idb';
 
 type Modal = 'switcher' | 'commands' | 'help' | null;
+
+/** 狭い画面（スマホ）: サイドバーと右パネルを重ねて出す */
+const NARROW = window.matchMedia('(max-width: 700px)');
+const subscribeNarrow = (fn: () => void) => {
+  NARROW.addEventListener('change', fn);
+  return () => NARROW.removeEventListener('change', fn);
+};
+
+/** フォルダ保管庫で、他の端末（Syncthing）による変更を確かめる間隔 */
+const SYNC_POLL_MS = 5000;
 
 declare global {
   interface Window {
@@ -63,6 +76,10 @@ export function App() {
   const [showSidebar, toggleSidebar] = usePersistentFlag('7sment.sidebar', true);
   const [showPanel, togglePanel] = usePersistentFlag('7sment.panel', true);
   const [searchText, setSearchText] = useState('');
+  const narrow = useSyncExternalStore(subscribeNarrow, () => NARROW.matches);
+  /** 狭い画面で開いている引き出し */
+  const [drawer, setDrawer] = useState<'sidebar' | 'panel' | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
   const toasts = useSyncExternalStore(toastStore.subscribe, toastStore.get);
 
   const activeTab = tabs.tabs.find((t) => t.id === tabs.active) ?? tabs.tabs[0];
@@ -70,11 +87,26 @@ export function App() {
 
   const nav = useMemo<Nav>(
     () => ({
-      open: (v, newTab) => dispatch({ type: 'open', view: v, newTab }),
-      openPage: (title, newTab) => dispatch({ type: 'open', view: { kind: 'page', title }, newTab }),
+      open: (v, newTab) => {
+        setDrawer(null);
+        dispatch({ type: 'open', view: v, newTab });
+      },
+      openPage: (title, newTab) => {
+        setDrawer(null);
+        dispatch({ type: 'open', view: { kind: 'page', title }, newTab });
+      },
     }),
     [],
   );
+
+  // Android の戻るボタン: モーダル → 引き出し → 履歴の順に戻り、最後はアプリを閉じる
+  const onBack = useRef(() => {});
+  onBack.current = () => {
+    if (modal) setModal(null);
+    else if (drawer) setDrawer(null);
+    else if (activeTab.index > 0) dispatch({ type: 'back' });
+    else void NativeApp.minimizeApp();
+  };
 
   useEffect(() => applyTheme(theme), [theme]);
   useEffect(() => saveTabs(tabs), [tabs]);
@@ -87,18 +119,43 @@ export function App() {
     const offRename = store.onRename((from, to) => dispatch({ type: 'rename', from, to }));
     const onFocus = () => void store.refreshFromDisk();
     const onUnload = () => void store.flush();
+    // 裏に回るときに書き込み、戻ってきたら他の端末の変更を取り込む
+    const onVisibility = () => void (document.visibilityState === 'visible' ? store.refreshFromDisk() : store.flush());
+    // Syncthing は開いている間にも他の端末の変更を書き込むので、表示中は定期的に確かめる
+    const poll = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void store.refreshFromDisk();
+    }, SYNC_POLL_MS);
     window.addEventListener('focus', onFocus);
     window.addEventListener('beforeunload', onUnload);
+    document.addEventListener('visibilitychange', onVisibility);
     window.__7smentFlush = () => store.flush();
+    const native = isAndroid
+      ? [
+          NativeApp.addListener('pause', () => void store.flush()),
+          NativeApp.addListener('resume', () => void store.refreshFromDisk()),
+          NativeApp.addListener('backButton', () => onBack.current()),
+        ]
+      : [];
     return () => {
       offRename();
+      clearInterval(poll);
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('beforeunload', onUnload);
+      document.removeEventListener('visibilitychange', onVisibility);
       delete window.__7smentFlush;
+      for (const h of native) void h.then((l) => l.remove());
     };
   }, []);
 
-  const focusSearch = () => document.querySelector<HTMLInputElement>('.header-search')?.focus();
+  const focusSearch = () => {
+    setSearchOpen(true);
+    // 狭い画面では検索欄を出してからフォーカスする
+    requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.header-search')?.focus());
+  };
+  const sidebarVisible = narrow ? drawer === 'sidebar' : showSidebar;
+  const panelVisible = narrow ? drawer === 'panel' : showPanel;
+  const onToggleSidebar = narrow ? () => setDrawer((d) => (d === 'sidebar' ? null : 'sidebar')) : toggleSidebar;
+  const onTogglePanel = narrow ? () => setDrawer((d) => (d === 'panel' ? null : 'panel')) : togglePanel;
   const currentTitle = view.kind === 'page' ? (store.page(view.title)?.title ?? null) : null;
 
   const commands: Command[] = [
@@ -113,8 +170,8 @@ export function App() {
     { id: 'forward', label: '進む', keys: 'Alt+→', run: () => dispatch({ type: 'forward' }) },
     { id: 'newtab', label: '新しいタブ', keys: 'Alt+T', run: () => nav.open({ kind: 'home' }, true) },
     { id: 'closetab', label: 'タブを閉じる', keys: 'Alt+W', run: () => dispatch({ type: 'close', id: tabs.active }) },
-    { id: 'sidebar', label: '左サイドバーの表示切替', run: toggleSidebar },
-    { id: 'panel', label: '右パネルの表示切替', run: togglePanel },
+    { id: 'sidebar', label: '左サイドバーの表示切替', run: onToggleSidebar },
+    { id: 'panel', label: '右パネルの表示切替', run: onTogglePanel },
     { id: 'theme', label: 'テーマ切替（ダーク / ライト）', run: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')) },
     { id: 'help', label: 'ヘルプ（ショートカット・記法の一覧）', keys: 'F2', run: () => setModal('help') },
     ...(currentTitle
@@ -127,8 +184,16 @@ export function App() {
           },
         ]
       : []),
-    ...(store.folderSupported ? [{ id: 'folder', label: 'フォルダを保管庫として開く（Obsidian 保管庫も可）', run: () => void store.openFolder() }] : []),
-    { id: 'idb', label: 'ブラウザ内保管庫に切り替え', run: () => void store.useBrowserVault() },
+    ...(store.folderSupported
+      ? [
+          {
+            id: 'folder',
+            label: isAndroid ? 'フォルダを保管庫として開く（Syncthing の同期フォルダなど）' : 'フォルダを保管庫として開く（Obsidian 保管庫・Syncthing の同期フォルダも可）',
+            run: () => void store.openFolder(),
+          },
+        ]
+      : []),
+    { id: 'idb', label: `${INTERNAL_VAULT_NAME}に切り替え`, run: () => void store.useBrowserVault() },
     { id: 'import', label: 'Scrapbox の JSON を取り込む', run: importScrapboxFile },
     { id: 'export', label: 'Scrapbox 形式の JSON に書き出す', run: exportScrapboxFile },
   ];
@@ -200,16 +265,17 @@ export function App() {
         {vault.status === 'needs-permission' && (
           <>
             <p>前回開いたフォルダ「{vault.pendingFolderName}」に再接続します。</p>
+            {isAndroid && <p className="muted">フォルダへのアクセス権が外れています。同じフォルダをもう一度選んでください。</p>}
             <button className="primary" onClick={() => void store.reconnectFolder()}>
-              フォルダに再接続
+              {isAndroid ? 'フォルダを選び直す' : 'フォルダに再接続'}
             </button>
-            <button onClick={() => void store.useBrowserVault()}>ブラウザ内保管庫を使う</button>
+            <button onClick={() => void store.useBrowserVault()}>{INTERNAL_VAULT_NAME}を使う</button>
           </>
         )}
         {vault.status === 'error' && (
           <>
             <p className="error">読み込みに失敗しました: {vault.error}</p>
-            <button onClick={() => void store.useBrowserVault()}>ブラウザ内保管庫を使う</button>
+            <button onClick={() => void store.useBrowserVault()}>{INTERNAL_VAULT_NAME}を使う</button>
           </>
         )}
       </div>
@@ -218,9 +284,9 @@ export function App() {
 
   return (
     <NavContext.Provider value={nav}>
-      <div className="app">
-        <header className="titlebar">
-          <button className="icon-button" title="左サイドバー" onClick={toggleSidebar}>
+      <div className={`app${narrow ? ' narrow' : ''}`}>
+        <header className={`titlebar${searchOpen ? ' search-open' : ''}`}>
+          <button className="icon-button" title="左サイドバー" onClick={onToggleSidebar}>
             ☰
           </button>
           <button className="icon-button" title="戻る (Alt+←)" disabled={activeTab.index === 0} onClick={() => dispatch({ type: 'back' })}>
@@ -261,28 +327,37 @@ export function App() {
               ＋
             </button>
           </div>
-          <input
-            className="header-search search-input"
-            placeholder="検索 (Ctrl+Shift+F)"
-            value={searchText}
-            onChange={(e) => {
-              setSearchText(e.target.value);
-              if (view.kind === 'search' && e.target.value.trim()) nav.open({ kind: 'search', query: e.target.value });
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing && searchText.trim()) nav.open({ kind: 'search', query: searchText.trim() });
-            }}
-          />
+          {(!narrow || searchOpen) && (
+            <input
+              className="header-search search-input"
+              placeholder={narrow ? '全文検索' : '検索 (Ctrl+Shift+F)'}
+              value={searchText}
+              onChange={(e) => {
+                setSearchText(e.target.value);
+                if (view.kind === 'search' && e.target.value.trim()) nav.open({ kind: 'search', query: e.target.value });
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing && searchText.trim()) nav.open({ kind: 'search', query: searchText.trim() });
+                if (e.key === 'Escape') setSearchOpen(false);
+              }}
+              onBlur={() => setSearchOpen(false)}
+            />
+          )}
+          {narrow && (
+            <button className="icon-button" title="全文検索" onClick={focusSearch}>
+              🔍
+            </button>
+          )}
           <button className="icon-button" title="コマンドパレット (Ctrl+P)" onClick={() => setModal('commands')}>
             ⌘
           </button>
-          <button className="icon-button" title="右パネル" onClick={togglePanel}>
+          <button className="icon-button" title="右パネル" onClick={onTogglePanel}>
             ▤
           </button>
         </header>
 
         <div className="workspace">
-          {showSidebar && <Sidebar view={view} onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))} />}
+          {sidebarVisible && <Sidebar view={view} onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))} />}
           <main className="main">
             {vault.status === 'loading' && <div className="loading-bar" />}
             {view.kind === 'home' && <HomeView />}
@@ -290,7 +365,8 @@ export function App() {
             {view.kind === 'search' && <SearchView query={view.query} />}
             {view.kind === 'page' && <PageView key={activeTab.id} title={view.title} />}
           </main>
-          {showPanel && view.kind === 'page' && <RightPanel title={view.title} />}
+          {panelVisible && view.kind === 'page' && <RightPanel title={view.title} />}
+          {(sidebarVisible || (panelVisible && view.kind === 'page')) && narrow && <div className="drawer-backdrop" onClick={() => setDrawer(null)} />}
         </div>
 
         {modal === 'switcher' && (

@@ -1015,3 +1015,180 @@ a {
     width: 140px;
   }
 }
+
+/* ---------- 同期の競合 ---------- */
+
+.conflict-box {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--empty);
+  border-radius: 6px;
+}
+
+.conflict-box p {
+  margin: 6px 0;
+  font-size: 13px;
+}
+
+.conflict-item {
+  border-top: 1px solid var(--border);
+  padding: 8px 0 4px;
+}
+
+.conflict-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.conflict-when {
+  font-size: 13px;
+}
+
+.conflict-orphan {
+  margin-top: 8px;
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 12px;
+}
+
+.conflict-diff {
+  margin: 8px 0 0;
+  padding: 6px 0;
+  max-height: 50vh;
+  overflow: auto;
+  font: 12px/1.5 ui-monospace, 'Cascadia Code', Consolas, monospace;
+  background: var(--code-bg);
+  border-radius: 4px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.conflict-diff div {
+  padding: 0 10px;
+}
+
+.diff-add {
+  background: rgba(79, 184, 115, 0.2);
+}
+
+.diff-del {
+  background: rgba(226, 133, 110, 0.22);
+}
+
+/* ---------- タッチ端末: キーボードの上のツールバー ---------- */
+
+.editor-toolbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 12;
+  display: flex;
+  gap: 2px;
+  padding: 4px 6px;
+  overflow-x: auto;
+  background: var(--bg-2);
+  border-top: 1px solid var(--border);
+  scrollbar-width: none;
+}
+
+.editor-toolbar button {
+  flex-shrink: 0;
+  min-width: 42px;
+  height: 38px;
+  background: transparent;
+  border-color: transparent;
+}
+
+/* ---------- 狭い画面（スマホ） ---------- */
+
+@media (max-width: 700px) {
+  .titlebar {
+    gap: 2px;
+    padding: 4px;
+  }
+  .titlebar .icon-button {
+    padding: 4px 7px;
+    font-size: 17px;
+  }
+  .tab {
+    max-width: 140px;
+    padding: 4px 2px 4px 8px;
+  }
+  .header-search {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+  .titlebar.search-open .tabs {
+    display: none;
+  }
+  /* サイドバーと右パネルは画面の端から重ねて出す */
+  .sidebar,
+  .right-panel {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    z-index: 15;
+    display: flex;
+    width: min(300px, 86vw);
+    box-shadow: var(--shadow);
+  }
+  .sidebar {
+    left: 0;
+  }
+  .right-panel {
+    right: 0;
+  }
+  .drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 14;
+    background: rgba(0, 0, 0, 0.4);
+  }
+  .tree a {
+    padding: 8px;
+    font-size: 15px;
+  }
+  .sidebar-nav button,
+  .footer-buttons button {
+    padding: 8px 10px;
+  }
+  .view {
+    padding: 14px 14px 96px;
+  }
+  .home-header {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .home-header h1 {
+    font-size: 19px;
+  }
+  .page-title {
+    font-size: 22px;
+  }
+  .card-grid {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 8px;
+  }
+  .card {
+    height: 160px;
+  }
+  .card:hover {
+    transform: none;
+  }
+  .modal-backdrop {
+    padding-top: 6vh;
+  }
+  .toasts {
+    left: 8px;
+    right: 8px;
+    bottom: 56px;
+  }
+  .toast {
+    max-width: none;
+  }
+}

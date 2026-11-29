@@ -10,6 +10,12 @@ const embeds = (ctx: PreviewContext, files: FileList | undefined, keepNames: boo
   return names.length ? names.map((n) => `![[${n}]]`).join('\n') : null;
 };
 
+/** ファイル選択（スマホのツールバー）で選んだ画像をカーソル位置に埋め込む */
+export function insertImages(view: EditorView, ctx: PreviewContext, files: FileList): void {
+  const text = embeds(ctx, files, true);
+  if (text) view.dispatch(view.state.replaceSelection(text), { scrollIntoView: true, userEvent: 'input' });
+}
+
 /** 画像の貼り付け（Ctrl+V）とドロップ: 保管庫に保存して `![[ファイル名]]` を挿入する */
 export function imagePaste(ctx: PreviewContext): Extension {
   return EditorView.domEventHandlers({

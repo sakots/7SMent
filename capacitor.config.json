@@ -1,0 +1,8 @@
+{
+  "appId": "io.github.tempuraneco.app7sment",
+  "appName": "7SMent",
+  "webDir": "dist",
+  "android": {
+    "backgroundColor": "#1e1f22"
+  }
+}

@@ -4,6 +4,7 @@ import { useNav, wantsNewTab } from '../app/nav';
 import { useStore } from '../app/store';
 import type { View } from '../app/tabs';
 import { titleKey } from '../core/title';
+import { INTERNAL_VAULT_NAME } from '../storage/idb';
 
 interface Props {
   view: View;
@@ -80,12 +81,12 @@ export function Sidebar({ view, onToggleTheme }: Props) {
       </div>
 
       <div className="sidebar-footer">
-        <div className="vault-name" title={store.storage?.kind === 'fs' ? 'ローカルフォルダ' : 'ブラウザ内（IndexedDB）'}>
+        <div className="vault-name" title={store.storage?.kind === 'fs' ? 'フォルダ' : INTERNAL_VAULT_NAME}>
           {store.storage?.kind === 'fs' ? '📁' : '🗄'} {store.storage?.name}
         </div>
         <div className="footer-buttons">
           {store.folderSupported && <button onClick={() => void store.openFolder()}>フォルダを開く</button>}
-          {store.storage?.kind === 'fs' && <button onClick={() => void store.useBrowserVault()}>ブラウザ保管庫へ</button>}
+          {store.storage?.kind === 'fs' && <button onClick={() => void store.useBrowserVault()}>{INTERNAL_VAULT_NAME}へ</button>}
           <button onClick={importScrapboxFile}>Scrapbox 取込</button>
           <button onClick={exportScrapboxFile}>Scrapbox 書出</button>
           <button onClick={onToggleTheme}>テーマ切替</button>

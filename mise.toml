@@ -1,2 +1,4 @@
 [tools]
 node = "lts"
+# Android 版のビルド（Gradle）に使う
+java = "temurin-21"

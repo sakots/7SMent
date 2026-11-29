@@ -6,6 +6,7 @@ import { toast } from '../app/toast';
 import { sanitizeTitle } from '../core/title';
 import { Editor, FOCUS_EVENT } from '../editor/Editor';
 import type { PreviewContext } from '../editor/livePreview';
+import { PageConflicts } from './ConflictPanel';
 import { EmptyCard, PageCard } from './PageCard';
 
 const dateFormat = new Intl.DateTimeFormat('ja-JP', { dateStyle: 'medium', timeStyle: 'short' });
@@ -102,7 +103,16 @@ export function PageView({ title }: { title: string }) {
         )}
       </div>
 
-      <Editor title={displayTitle} content={page?.content ?? ''} version={store.getVersion()} ctx={ctx} onChange={(c) => store.savePage(displayTitle, c)} />
+      {page && <PageConflicts path={page.path} content={page.content} />}
+
+      <Editor
+        title={displayTitle}
+        content={page?.content ?? ''}
+        version={store.getVersion()}
+        external={page ? store.externalRevision(page.path) : 0}
+        ctx={ctx}
+        onChange={(c, base) => store.savePage(displayTitle, c, base)}
+      />
 
       {(direct.length > 0 || twoHop.length > 0) && (
         <section className="related">

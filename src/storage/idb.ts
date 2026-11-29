@@ -1,4 +1,5 @@
-import type { StoredFile, VaultMeta, VaultStorage } from './types';
+import { isAndroid } from '../platform';
+import type { FileStat, StoredFile, VaultListing, VaultMeta, VaultStorage } from './types';
 
 const DB_NAME = '7sment';
 
@@ -38,15 +39,27 @@ export async function kvSet(key: string, value: unknown): Promise<void> {
   await run('kv', 'readwrite', (s) => s.put(value, key));
 }
 
-/** ブラウザ内（IndexedDB）に保存する保管庫 */
+/** 端末の中だけに保存する保管庫の呼び名 */
+export const INTERNAL_VAULT_NAME = isAndroid ? 'アプリ内保管庫' : 'ブラウザ内保管庫';
+
+/** アプリ内（IndexedDB）に保存する保管庫 */
 export class IdbStorage implements VaultStorage {
   readonly kind = 'idb' as const;
-  readonly name = 'ブラウザ内保管庫';
+  readonly name = INTERNAL_VAULT_NAME;
 
-  async loadAll(): Promise<{ files: StoredFile[]; assets: string[] }> {
+  async loadAll(): Promise<VaultListing<StoredFile>> {
     const files = await run<StoredFile[]>('files', 'readonly', (s) => s.getAll());
     const assets = await run('assets', 'readonly', (s) => s.getAllKeys());
     return { files, assets: assets.map(String) };
+  }
+
+  async list(): Promise<VaultListing<FileStat>> {
+    const { files, assets } = await this.loadAll();
+    return { files: files.map(({ path, updated }) => ({ path, updated })), assets };
+  }
+
+  read(paths: string[]): Promise<Array<string | null>> {
+    return Promise.all(paths.map(async (path) => (await run<StoredFile | undefined>('files', 'readonly', (s) => s.get(path)))?.content ?? null));
   }
 
   async write(path: string, content: string): Promise<void> {

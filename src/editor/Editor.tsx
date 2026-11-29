@@ -1,15 +1,15 @@
 import { autocompletion, closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentLess, indentMore, indentWithTab, redo, undo } from '@codemirror/commands';
 import { indentUnit } from '@codemirror/language';
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
-import { EditorState } from '@codemirror/state';
+import { EditorState, Transaction } from '@codemirror/state';
 import { EditorView, drawSelection, dropCursor, keymap, placeholder } from '@codemirror/view';
-import { useEffect, useMemo, useRef } from 'react';
+import { type SyntheticEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { titleKey } from '../core/title';
 import { linkCompletion } from './completion';
-import { imagePaste } from './imagePaste';
+import { imagePaste, insertImages } from './imagePaste';
 import { type PreviewContext, livePreview, refreshPreview } from './livePreview';
-import { continueList, wrapWithBrackets } from './outline';
+import { continueList, insertAround, toggleTask, wrapWithBrackets } from './outline';
 
 /** 他のコンポーネントから編集位置を指定するためのイベント */
 export const REVEAL_EVENT = '7sment:reveal';
@@ -25,11 +25,17 @@ interface Props {
   content: string;
   /** ページ有無・画像読み込みの変化を伝えるためのバージョン */
   version: number;
+  /** 他の端末・リネームによる変更の回数。増えたら入力中でも content に差し替える */
+  external: number;
   ctx: PreviewContext;
-  onChange(content: string): void;
+  /** base: 内容が反映している external の値（古い内容への入力を見分けるため） */
+  onChange(content: string, base: number): void;
 }
 
-export function Editor({ title, content, version, ctx, onChange }: Props) {
+/** タッチ操作の端末（スマホ・タブレット）。キーボードに無い操作をツールバーに出す */
+const coarsePointer = window.matchMedia('(pointer: coarse)');
+
+export function Editor({ title, content, version, external, ctx, onChange }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const ctxRef = useRef(ctx);
@@ -37,6 +43,8 @@ export function Editor({ title, content, version, ctx, onChange }: Props) {
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const titleRef = useRef(title);
+  const externalRef = useRef(external);
+  const [focused, setFocused] = useState(false);
 
   const stableCtx = useMemo<PreviewContext>(
     () => ({
@@ -72,7 +80,8 @@ export function Editor({ title, content, version, ctx, onChange }: Props) {
         imagePaste(stableCtx),
         placeholder('ここに書く…  [[リンク]]・[リンク]・#タグ'),
         EditorView.updateListener.of((u) => {
-          if (u.docChanged) onChangeRef.current(u.state.doc.toString());
+          if (u.docChanged) onChangeRef.current(u.state.doc.toString(), externalRef.current);
+          if (u.focusChanged) setFocused(u.view.hasFocus);
         }),
       ],
     });
@@ -95,16 +104,28 @@ export function Editor({ title, content, version, ctx, onChange }: Props) {
     view.setState(createState(content));
   }, [title]);
 
-  // 外部（他アプリ・リネームによるリンク書き換え）での変更を反映
+  // 外部（他の端末・他アプリ・リネームによるリンク書き換え）での変更を反映。
+  // 差分だけを置き換えてカーソル位置を保つ。日本語の変換中は崩さないよう次の機会に回す
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
+    const forced = external !== externalRef.current;
     const doc = view.state.doc.toString();
-    if (doc !== content && !view.hasFocus) {
-      view.dispatch({ changes: { from: 0, to: doc.length, insert: content } });
+    if (doc === content) {
+      externalRef.current = external;
+    } else if (forced ? !view.composing : !view.hasFocus) {
+      externalRef.current = external;
+      let from = 0;
+      while (from < doc.length && from < content.length && doc[from] === content[from]) from++;
+      let end = 0;
+      while (end < doc.length - from && end < content.length - from && doc[doc.length - 1 - end] === content[content.length - 1 - end]) end++;
+      view.dispatch({
+        changes: { from, to: doc.length - end, insert: content.slice(from, content.length - end) },
+        annotations: Transaction.addToHistory.of(false),
+      });
     }
     view.dispatch({ effects: refreshPreview.of(null) });
-  }, [content, version]);
+  }, [content, version, external]);
 
   useEffect(() => {
     const onReveal = (e: Event) => {
@@ -125,5 +146,48 @@ export function Editor({ title, content, version, ctx, onChange }: Props) {
     };
   }, []);
 
-  return <div className="editor" ref={host} />;
+  // ボタンを押してもエディタのフォーカス（ソフトキーボード）を外さない
+  const keepFocus = (e: SyntheticEvent) => e.preventDefault();
+  const run = (command: (view: EditorView) => boolean) => () => {
+    const view = viewRef.current;
+    if (view) command(view);
+  };
+  const pickImages = () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.multiple = true;
+    input.onchange = () => {
+      const view = viewRef.current;
+      if (view && input.files) insertImages(view, stableCtx, input.files);
+    };
+    input.click();
+  };
+  const tools: Array<[label: string, tip: string, action: () => void]> = [
+    ['⇤', 'インデントを浅く', run(indentLess)],
+    ['⇥', 'インデントを深く', run(indentMore)],
+    ['[ ]', 'リンク（選択範囲を [ ] で囲む）', run((v) => wrapWithBrackets(v) || insertAround(v, '[', ']'))],
+    ['[[ ]]', 'リンク（Obsidian 形式）', run((v) => insertAround(v, '[[', ']]'))],
+    ['#', 'タグ', run((v) => insertAround(v, '#', ''))],
+    ['☑', 'チェックボックス', run(toggleTask)],
+    ['🖼', '画像を挿入', pickImages],
+    ['↶', '元に戻す', run(undo)],
+    ['↷', 'やり直す', run(redo)],
+    ['⌄', 'キーボードを閉じる', () => viewRef.current?.contentDOM.blur()],
+  ];
+
+  return (
+    <>
+      <div className="editor" ref={host} />
+      {focused && coarsePointer.matches && (
+        <div className="editor-toolbar" onPointerDown={keepFocus} onMouseDown={keepFocus}>
+          {tools.map(([label, tip, action]) => (
+            <button key={tip} title={tip} aria-label={tip} onClick={action}>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  );
 }

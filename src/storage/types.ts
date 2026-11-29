@@ -4,6 +4,12 @@ export interface StoredFile {
   updated: number;
 }
 
+/** 本文を読まずに得られるファイルの情報（他の端末での変更の検出に使う） */
+export interface FileStat {
+  path: string;
+  updated: number;
+}
+
 export interface VaultMeta {
   /** ピン留めページ（titleKey） */
   pinned: string[];
@@ -11,11 +17,23 @@ export interface VaultMeta {
   created: Record<string, number>;
 }
 
+export interface VaultListing<F> {
+  /** .md ファイル（Syncthing の競合ファイルを含む） */
+  files: F[];
+  /** 保管庫内の画像のパス */
+  assets: string[];
+  /** 設定ファイル（.7sment.json）の更新日時。無ければ undefined */
+  metaUpdated?: number;
+}
+
 export interface VaultStorage {
+  /** idb: アプリ内（IndexedDB）、fs: フォルダ（PC のフォルダ、Android のフォルダ）。fs は他の端末からも書き換わる */
   readonly kind: 'idb' | 'fs';
   readonly name: string;
-  /** assets: 保管庫内の画像のパス */
-  loadAll(): Promise<{ files: StoredFile[]; assets: string[] }>;
+  loadAll(): Promise<VaultListing<StoredFile>>;
+  list(): Promise<VaultListing<FileStat>>;
+  /** 本文を読む。無いファイルは null */
+  read(paths: string[]): Promise<Array<string | null>>;
   write(path: string, content: string): Promise<void>;
   /** 貼り付け・ドロップされた画像を保存する */
   writeAsset(path: string, data: Blob): Promise<void>;

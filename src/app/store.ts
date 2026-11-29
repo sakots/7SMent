@@ -1,10 +1,13 @@
 import { useSyncExternalStore } from 'react';
+import { type ConflictName, conflictPathFor, parseConflictPath } from '../core/conflict';
 import { extractImages, isImagePath, renameInContent } from '../core/parser';
 import { dirOf, sanitizeTitle, titleFromPath, titleKey } from '../core/title';
 import { VaultIndex, type Page } from '../core/vault';
+import { isAndroid } from '../platform';
+import { AndroidStorage, SafVault } from '../storage/android';
 import { FsStorage } from '../storage/fs';
 import { IdbStorage, kvGet, kvSet } from '../storage/idb';
-import type { StoredFile, VaultMeta, VaultStorage } from '../storage/types';
+import type { FileStat, StoredFile, VaultMeta, VaultStorage } from '../storage/types';
 import { toast } from './toast';
 import { WELCOME_PAGES } from './welcome';
 
@@ -29,6 +32,29 @@ interface ScrapboxPage {
   lines?: Array<string | { text?: string }>;
 }
 
+/** Syncthing などで同時に変更されたときに残る、もう 1 つの版 */
+export interface Conflict extends ConflictName {
+  path: string;
+  content: string;
+}
+
+/** 前回開いたフォルダ。アクセス権を取り直すまで開けない */
+interface PendingFolder {
+  name: string;
+  reconnect(): Promise<VaultStorage | null>;
+}
+
+/** 前回 .7sment.json を書いてからの、この端末での変更（他の端末の変更とまとめるため） */
+interface MetaChanges {
+  pinAdd: Set<string>;
+  pinRemove: Set<string>;
+  createdRemove: Set<string>;
+}
+
+const noMetaChanges = (): MetaChanges => ({ pinAdd: new Set(), pinRemove: new Set(), createdRemove: new Set() });
+
+const normalizeNewlines = (s: string): string => s.replace(/\r\n?/g, '\n');
+
 class VaultStore {
   status: VaultStatus = 'loading';
   error = '';
@@ -46,7 +72,20 @@ class VaultStore {
   private assets = new Map<string, string>();
   private assetUrls = new Map<string, string | null>();
   private assetWrites = new Set<Promise<void>>();
-  private pendingHandle: FileSystemDirectoryHandle | null = null;
+  private pending: PendingFolder | null = null;
+  /**
+   * フォルダ上の内容として最後に確認したもの（パス → 本文・更新日時）。
+   * 他の端末（Syncthing）による変更の検出に使う。自分で書いた直後は更新日時が分からないので NaN。
+   */
+  private disk = new Map<string, { content: string; updated: number }>();
+  private metaUpdated: number | undefined;
+  private metaChanges = noMetaChanges();
+  /** ページごとの「外からの変更」の回数。エディタは編集中でも内容を差し替える */
+  private external = new Map<string, number>();
+  /** 古い内容への入力を残した競合ファイル（`パス\n外からの変更の回数` → 競合ファイルのパス） */
+  private staleEdits = new Map<string, string>();
+  /** Syncthing の競合ファイル（パス → 内容） */
+  conflicts = new Map<string, Conflict>();
   private refreshing = false;
   private initPromise: Promise<void> | null = null;
   private justCreated: string | null = null;
@@ -69,11 +108,11 @@ class VaultStore {
   }
 
   get folderSupported(): boolean {
-    return typeof window.showDirectoryPicker === 'function';
+    return isAndroid || typeof window.showDirectoryPicker === 'function';
   }
 
   get pendingFolderName(): string {
-    return this.pendingHandle?.name ?? '';
+    return this.pending?.name ?? '';
   }
 
   /** 起動時に 1 度だけ保管庫を開く（複数回呼ばれても同じ Promise を返す） */
@@ -84,14 +123,32 @@ class VaultStore {
 
   private async openInitial(): Promise<void> {
     try {
-      if ((await kvGet<string>('mode')) === 'fs') {
+      const mode = await kvGet<string>('mode');
+      if (mode === 'fs') {
         const handle = await kvGet<FileSystemDirectoryHandle>('fsHandle');
         if (handle) {
           if ((await handle.queryPermission?.({ mode: 'readwrite' })) === 'granted') {
             await this.load(new FsStorage(handle));
             return;
           }
-          this.pendingHandle = handle;
+          this.pending = {
+            name: handle.name,
+            reconnect: async () => ((await handle.requestPermission?.({ mode: 'readwrite' })) === 'granted' ? new FsStorage(handle) : null),
+          };
+          this.status = 'needs-permission';
+          this.emit();
+          return;
+        }
+      } else if (mode === 'saf' && isAndroid) {
+        const uri = await kvGet<string>('safUri');
+        if (uri) {
+          const { granted, name } = await SafVault.checkAccess({ uri });
+          if (granted) {
+            await this.load(new AndroidStorage(uri, name));
+            return;
+          }
+          // アクセス権が外れた（フォルダの削除・アプリのデータ消去など）: 選び直してもらう
+          this.pending = { name: (await kvGet<string>('safName')) ?? name, reconnect: () => this.pickAndroidFolder() };
           this.status = 'needs-permission';
           this.emit();
           return;
@@ -105,8 +162,26 @@ class VaultStore {
     }
   }
 
+  private async pickAndroidFolder(): Promise<VaultStorage | null> {
+    const { uri, name } = await SafVault.pickFolder();
+    if (!uri) return null; // キャンセル
+    await kvSet('safUri', uri);
+    await kvSet('safName', name);
+    await kvSet('mode', 'saf');
+    return new AndroidStorage(uri, name);
+  }
+
   /** フォルダを保管庫として開く（ユーザー操作から呼ぶこと） */
   async openFolder(): Promise<void> {
+    if (isAndroid) {
+      try {
+        const storage = await this.pickAndroidFolder();
+        if (storage) await this.load(storage);
+      } catch (e) {
+        toast(`フォルダを開けませんでした: ${e}`, true);
+      }
+      return;
+    }
     if (!window.showDirectoryPicker) {
       toast('このブラウザはフォルダへのアクセスに対応していません（Chrome / Edge を使ってください）', true);
       return;
@@ -123,19 +198,27 @@ class VaultStore {
   }
 
   async reconnectFolder(): Promise<void> {
-    const handle = this.pendingHandle;
-    if (!handle) return;
-    if ((await handle.requestPermission?.({ mode: 'readwrite' })) !== 'granted') {
-      toast('フォルダへのアクセスが許可されませんでした', true);
+    const pending = this.pending;
+    if (!pending) return;
+    let storage: VaultStorage | null;
+    try {
+      storage = await pending.reconnect();
+    } catch (e) {
+      toast(`フォルダを開けませんでした: ${e}`, true);
       return;
     }
-    this.pendingHandle = null;
-    await this.load(new FsStorage(handle));
+    if (!storage) {
+      // Android はフォルダ選択のキャンセルなので何も言わない
+      if (!isAndroid) toast('フォルダへのアクセスが許可されませんでした', true);
+      return;
+    }
+    this.pending = null;
+    await this.load(storage);
   }
 
   async useBrowserVault(): Promise<void> {
     await kvSet('mode', 'idb');
-    this.pendingHandle = null;
+    this.pending = null;
     await this.load(new IdbStorage());
   }
 
@@ -144,12 +227,26 @@ class VaultStore {
     this.status = 'loading';
     this.emit();
     try {
-      const { files, assets } = await storage.loadAll();
+      const { files, assets, metaUpdated } = await storage.loadAll();
       const meta = (await storage.readMeta()) ?? { pinned: [], created: {} };
       this.storage = storage;
       this.meta = meta;
+      this.metaUpdated = metaUpdated;
+      this.metaChanges = noMetaChanges();
       this.index = new VaultIndex();
-      for (const f of files) this.addFile(f);
+      this.disk.clear();
+      this.conflicts.clear();
+      this.external.clear();
+      for (const f of files) {
+        const content = normalizeNewlines(f.content);
+        const conflict = parseConflictPath(f.path);
+        if (conflict) {
+          this.conflicts.set(f.path, { ...conflict, path: f.path, content });
+        } else {
+          this.addFile({ ...f, content });
+          this.disk.set(f.path, { content, updated: f.updated });
+        }
+      }
       for (const url of this.assetUrls.values()) if (url) URL.revokeObjectURL(url);
       this.assetUrls.clear();
       this.assets.clear();
@@ -169,12 +266,26 @@ class VaultStore {
     this.emit();
   }
 
+  /** content は改行を LF にそろえたもの */
   private addFile(f: StoredFile): void {
     let title = titleFromPath(f.path);
     // 別フォルダに同名ファイルがある場合はパス付きのタイトルにする
     if (this.index.has(title)) title = sanitizeTitle(f.path.replace(/\.md$/i, ''));
-    const content = f.content.replace(/\r\n?/g, '\n');
-    this.index.set({ title, path: f.path, content, created: this.meta.created[titleKey(title)] ?? f.updated, updated: f.updated });
+    this.index.set({ title, path: f.path, content: f.content, created: this.meta.created[titleKey(title)] ?? f.updated, updated: f.updated });
+  }
+
+  pageAt(path: string): Page | undefined {
+    for (const p of this.index.pages.values()) if (p.path === path) return p;
+    return undefined;
+  }
+
+  /** 開いているエディタに、入力中でも内容を差し替えさせる */
+  private markExternal(path: string): void {
+    this.external.set(path, (this.external.get(path) ?? 0) + 1);
+  }
+
+  externalRevision(path: string): number {
+    return this.external.get(path) ?? 0;
   }
 
   /** 索引に入れて保存を予約する */
@@ -205,8 +316,11 @@ class VaultStore {
     return !!p && this.dirty.has(p.path);
   }
 
-  /** 本文の保存。未作成ページは最初に文字が入った時点で作られる（Scrapbox 方式） */
-  savePage(title: string, content: string): void {
+  /**
+   * 本文の保存。未作成ページは最初に文字が入った時点で作られる（Scrapbox 方式）。
+   * base: エディタの内容がどの「外からの変更」（externalRevision）までを反映しているか
+   */
+  savePage(title: string, content: string, base?: number): void {
     const page = this.index.get(title);
     if (!page) {
       if (!content.trim()) return;
@@ -218,8 +332,37 @@ class VaultStore {
       return;
     }
     if (page.content === content) return;
+    if (base !== undefined && base !== this.externalRevision(page.path)) {
+      // 他の端末の変更を反映する前の内容への入力（日本語の変換中に届いたときなど）: 上書きせず競合として残す
+      void this.keepStaleEdit(page, content, base);
+      return;
+    }
     this.putPage({ ...page, content, updated: Date.now() });
     this.emit();
+  }
+
+  private async keepStaleEdit(page: Page, content: string, base: number): Promise<void> {
+    const storage = this.storage;
+    if (!storage) return;
+    // 同じ入力が続いたら同じ競合ファイルを書き直す
+    const key = `${page.path}\n${base}`;
+    let conflictPath = this.staleEdits.get(key);
+    if (!conflictPath) {
+      conflictPath = conflictPathFor(page.path);
+      this.staleEdits.set(key, conflictPath);
+      toast(`「${page.title}」の入力中に他の端末での変更が届きました。入力した内容は競合として残しています`, true);
+    }
+    try {
+      await this.writeConflict(storage, conflictPath, content);
+    } catch (e) {
+      toast(`競合の保存に失敗しました: ${e}`, true);
+    }
+  }
+
+  private async writeConflict(storage: VaultStorage, conflictPath: string, content: string): Promise<void> {
+    this.conflicts.set(conflictPath, { ...parseConflictPath(conflictPath)!, path: conflictPath, content });
+    this.emit();
+    await storage.write(conflictPath, content);
   }
 
   uniqueTitle(base: string): string {
@@ -275,13 +418,19 @@ class VaultStore {
       const p = this.index.pages.get(src);
       if (!p) continue;
       const content = renameInContent(p.content, page.title, newTitle);
-      if (content !== p.content) this.putPage({ ...p, content, updated: Date.now() });
+      if (content !== p.content) {
+        this.putPage({ ...p, content, updated: Date.now() });
+        this.markExternal(p.path);
+      }
     }
 
     const newPath = `${dirOf(page.path)}${newTitle}.md`;
     const moved: Page = { ...page, title: newTitle, path: newPath, content: renameInContent(page.content, page.title, newTitle) };
     this.index.delete(page.title);
     this.index.set(moved);
+    this.disk.delete(page.path);
+    this.disk.set(newPath, { content: moved.content, updated: NaN });
+    this.external.set(newPath, this.externalRevision(page.path));
     try {
       if (newPath.toLowerCase() === page.path.toLowerCase()) {
         // 大文字小文字だけの変更: 同じファイルを指すため先に消す
@@ -296,8 +445,16 @@ class VaultStore {
     }
 
     this.meta.created[newKey] = this.meta.created[oldKey] ?? page.created;
-    if (newKey !== oldKey) delete this.meta.created[oldKey];
-    this.meta.pinned = this.meta.pinned.map((k) => (k === oldKey ? newKey : k));
+    if (newKey !== oldKey) {
+      delete this.meta.created[oldKey];
+      this.metaChanges.createdRemove.add(oldKey);
+      this.metaChanges.createdRemove.delete(newKey);
+    }
+    if (this.meta.pinned.includes(oldKey)) {
+      this.meta.pinned = this.meta.pinned.map((k) => (k === oldKey ? newKey : k));
+      this.setPinChange(oldKey, false);
+      this.setPinChange(newKey, true);
+    }
     this.saveMetaSoon();
     for (const fn of this.renameListeners) fn(page.title, newTitle);
     this.emit();
@@ -325,10 +482,13 @@ class VaultStore {
     clearTimeout(this.timers.get(page.path));
     this.timers.delete(page.path);
     this.dirty.delete(page.path);
+    this.disk.delete(page.path);
     this.index.delete(page.title);
     const key = titleKey(page.title);
     delete this.meta.created[key];
+    this.metaChanges.createdRemove.add(key);
     this.meta.pinned = this.meta.pinned.filter((k) => k !== key);
+    this.setPinChange(key, false);
     this.saveMetaSoon();
     for (const p of images) this.forgetAsset(p);
     this.emit();
@@ -344,9 +504,16 @@ class VaultStore {
 
   togglePin(title: string): void {
     const key = titleKey(title);
-    this.meta.pinned = this.meta.pinned.includes(key) ? this.meta.pinned.filter((k) => k !== key) : [...this.meta.pinned, key];
+    const pin = !this.meta.pinned.includes(key);
+    this.meta.pinned = pin ? [...this.meta.pinned, key] : this.meta.pinned.filter((k) => k !== key);
+    this.setPinChange(key, pin);
     this.saveMetaSoon();
     this.emit();
+  }
+
+  private setPinChange(key: string, pin: boolean): void {
+    (pin ? this.metaChanges.pinRemove : this.metaChanges.pinAdd).delete(key);
+    (pin ? this.metaChanges.pinAdd : this.metaChanges.pinRemove).add(key);
   }
 
   private scheduleWrite(path: string, content: string): void {
@@ -358,16 +525,50 @@ class VaultStore {
   private async writeNow(path: string): Promise<void> {
     const content = this.dirty.get(path);
     this.timers.delete(path);
-    if (content === undefined || !this.storage) return;
+    const storage = this.storage;
+    if (content === undefined || !storage) return;
     this.dirty.delete(path);
     this.inflight.add(path);
     try {
-      await this.storage.write(path, content);
+      if (storage.kind === 'fs' && (await this.takeExternalChange(storage, path, content))) return;
+      await storage.write(path, content);
+      this.disk.set(path, { content, updated: NaN });
     } catch (e) {
       toast(`保存に失敗しました: ${path} (${e})`, true);
     } finally {
       this.inflight.delete(path);
     }
+  }
+
+  /**
+   * 書き込む前に、まだ取り込んでいない他の端末での変更がないか確かめる。
+   * あればフォルダ上の版を採用し、こちらの編集は競合ファイル（Syncthing と同じ形式）に残して true を返す。
+   */
+  private async takeExternalChange(storage: VaultStorage, path: string, content: string): Promise<boolean> {
+    const [raw] = await storage.read([path]);
+    if (raw === null) return false; // 新しいページ、または他の端末で削除された: そのまま書く
+    const current = normalizeNewlines(raw);
+    const base = this.disk.get(path)?.content;
+    if (current === content || current === base) return false;
+
+    // 確かめている間に入力された分も競合ファイルに入れる
+    const mine = this.dirty.get(path) ?? content;
+    clearTimeout(this.timers.get(path));
+    this.timers.delete(path);
+    this.dirty.delete(path);
+    const page = this.pageAt(path);
+    // 中身の無い新規ページ（両方の端末で作った今日のノートなど）は、フォルダ上の版を採用するだけ
+    if (mine.trim() && mine !== base) {
+      await this.writeConflict(storage, conflictPathFor(path), mine);
+      toast(`「${page?.title ?? path}」は他の端末でも変更されていました。こちらの編集は競合として残しています`, true);
+    }
+    this.disk.set(path, { content: current, updated: NaN });
+    if (page) {
+      this.index.set({ ...page, content: current, updated: Date.now() });
+      this.markExternal(path);
+    }
+    this.emit();
+    return true;
   }
 
   private async flushPath(path: string): Promise<void> {
@@ -381,7 +582,7 @@ class VaultStore {
     if (this.metaTimer) {
       clearTimeout(this.metaTimer);
       this.metaTimer = undefined;
-      await this.storage?.writeMeta(this.meta);
+      await this.writeMeta();
     }
   }
 
@@ -389,43 +590,147 @@ class VaultStore {
     clearTimeout(this.metaTimer);
     this.metaTimer = window.setTimeout(() => {
       this.metaTimer = undefined;
-      this.storage?.writeMeta(this.meta).catch((e) => toast(`設定の保存に失敗しました: ${e}`, true));
+      this.writeMeta().catch((e) => toast(`設定の保存に失敗しました: ${e}`, true));
     }, 1000);
   }
 
-  /** 他のアプリ（Obsidian 等）でフォルダ内が変更された場合に取り込む */
+  /** 他の端末が書いた .7sment.json と、この端末での変更をまとめてから書く */
+  private async writeMeta(): Promise<void> {
+    const storage = this.storage;
+    if (!storage) return;
+    if (storage.kind === 'fs') this.mergeMeta(await storage.readMeta());
+    this.metaChanges = noMetaChanges();
+    await storage.writeMeta(this.meta);
+    this.metaUpdated = NaN;
+  }
+
+  /** フォルダ上の設定に、この端末でのまだ書いていない変更を重ねる */
+  private mergeMeta(disk: VaultMeta | null): void {
+    if (!disk) return;
+    const { pinAdd, pinRemove, createdRemove } = this.metaChanges;
+    const pinned = (Array.isArray(disk.pinned) ? disk.pinned : []).filter((k) => !pinRemove.has(k));
+    for (const k of pinAdd) if (!pinned.includes(k)) pinned.push(k);
+    const created = { ...disk.created, ...this.meta.created };
+    for (const k of createdRemove) delete created[k];
+    this.meta = { pinned, created };
+    for (const [key, p] of this.index.pages) {
+      const c = created[key];
+      if (c !== undefined && c !== p.created) this.index.pages.set(key, { ...p, created: c });
+    }
+  }
+
+  /**
+   * 他の端末（Syncthing）や他のアプリ（Obsidian 等）によるフォルダ内の変更を取り込む。
+   * 更新日時が変わったファイルだけを読む。
+   */
   async refreshFromDisk(): Promise<void> {
-    if (this.refreshing || this.status !== 'ready' || this.storage?.kind !== 'fs') return;
+    const storage = this.storage;
+    if (this.refreshing || this.status !== 'ready' || storage?.kind !== 'fs') return;
     this.refreshing = true;
     try {
-      const { files } = await this.storage.loadAll();
-      const byPath = new Map([...this.index.pages.values()].map((p) => [p.path, p]));
-      const seen = new Set<string>();
-      let changed = false;
-      for (const f of files) {
-        seen.add(f.path);
-        if (this.dirty.has(f.path) || this.inflight.has(f.path)) continue;
-        const content = f.content.replace(/\r\n?/g, '\n');
-        const existing = byPath.get(f.path);
+      const listing = await storage.list();
+      const busy = (path: string) => this.dirty.has(path) || this.inflight.has(path);
+      const changed: FileStat[] = listing.files.filter((f) =>
+        parseConflictPath(f.path) ? !this.conflicts.has(f.path) : !busy(f.path) && this.disk.get(f.path)?.updated !== f.updated,
+      );
+      const contents = await storage.read(changed.map((f) => f.path));
+      const diskMeta = listing.metaUpdated !== undefined && listing.metaUpdated !== this.metaUpdated ? await storage.readMeta() : null;
+      if (this.storage !== storage) return;
+      let updated = false;
+
+      if (diskMeta) {
+        this.mergeMeta(diskMeta);
+        updated = true;
+      }
+      this.metaUpdated = listing.metaUpdated;
+
+      changed.forEach((f, i) => {
+        const raw = contents[i];
+        if (raw === null || busy(f.path)) return;
+        const content = normalizeNewlines(raw);
+        const conflict = parseConflictPath(f.path);
+        if (conflict) {
+          this.conflicts.set(f.path, { ...conflict, path: f.path, content });
+          updated = true;
+          return;
+        }
+        this.disk.set(f.path, { content, updated: f.updated });
+        const existing = this.pageAt(f.path);
         if (!existing) {
-          this.addFile(f);
-          changed = true;
+          this.addFile({ path: f.path, content, updated: f.updated });
+          updated = true;
         } else if (existing.content !== content) {
           this.index.set({ ...existing, content, updated: f.updated });
-          changed = true;
+          this.markExternal(f.path);
+          updated = true;
         }
+      });
+
+      // 消えたファイル。一度フォルダ上で確認したものだけ（書いた直後でまだ一覧に出ていないものは残す）
+      const seen = new Set(listing.files.map((f) => f.path));
+      for (const page of [...this.index.pages.values()]) {
+        const known = this.disk.get(page.path);
+        if (seen.has(page.path) || busy(page.path) || !known || Number.isNaN(known.updated)) continue;
+        this.index.delete(page.title);
+        this.disk.delete(page.path);
+        updated = true;
       }
-      for (const [path, page] of byPath) {
-        if (!seen.has(path) && !this.dirty.has(path) && !this.inflight.has(path)) {
-          this.index.delete(page.title);
-          changed = true;
-        }
+      for (const path of this.conflicts.keys()) {
+        if (seen.has(path)) continue;
+        this.conflicts.delete(path);
+        updated = true;
       }
-      if (changed) this.emit();
+
+      // 他の端末で貼り付けた画像
+      for (const path of listing.assets) {
+        if (this.assets.get(path.toLowerCase()) === path) continue;
+        this.registerAsset(path);
+        updated = true;
+      }
+      if (updated) this.emit();
     } catch (e) {
       toast(`フォルダの再読み込みに失敗しました: ${e}`, true);
     } finally {
       this.refreshing = false;
+    }
+  }
+
+  /** このページ（パス）に対する競合。新しい順 */
+  conflictsOf(path: string): Conflict[] {
+    return [...this.conflicts.values()].filter((c) => c.original === path).sort((a, b) => b.time - a.time);
+  }
+
+  /** 元のページが無くなった競合 */
+  orphanConflicts(): Conflict[] {
+    return [...this.conflicts.values()].filter((c) => !this.pageAt(c.original)).sort((a, b) => b.time - a.time);
+  }
+
+  /**
+   * 競合を解決する。adopt: 競合した版の内容でページを置き換える（元のページが無ければ作り直す）。
+   * どちらの場合も競合ファイルは削除する。
+   */
+  async resolveConflict(path: string, adopt: boolean): Promise<void> {
+    const conflict = this.conflicts.get(path);
+    const storage = this.storage;
+    if (!conflict || !storage) return;
+    if (adopt) {
+      const page = this.pageAt(conflict.original);
+      if (page) {
+        this.putPage({ ...page, content: conflict.content, updated: Date.now() });
+        this.markExternal(page.path);
+      } else {
+        const title = this.uniqueTitle(titleFromPath(conflict.original));
+        const now = Date.now();
+        this.putPage({ title, path: `${dirOf(conflict.original)}${title}.md`, content: conflict.content, created: now, updated: now });
+        this.saveMetaSoon();
+      }
+    }
+    this.conflicts.delete(path);
+    this.emit();
+    try {
+      await storage.remove(path);
+    } catch (e) {
+      toast(`競合ファイルの削除に失敗しました: ${e}`, true);
     }
   }
 

@@ -4,7 +4,8 @@ Obsidian と Scrapbox（Cosense）を融合させたノートアプリです。
 Obsidian の「Markdown ファイルとして手元に残る保管庫・バックリンク・グラフ」と、
 Scrapbox の「`[リンク]` だけで気軽につながるページ・カード一覧・2-hop リンク」を 1 つのアプリで使えます。
 
-TypeScript + React + CodeMirror 6 で作られたアプリで、サーバーは不要です。ブラウザでも、デスクトップアプリ（Electron）としても使えます。
+TypeScript + React + CodeMirror 6 で作られたアプリで、サーバーは不要です。ブラウザでも、デスクトップアプリ（Electron）としても、Android アプリ（Capacitor）としても使えます。
+[Syncthing](https://syncthing.net/) で同じフォルダを同期すれば、PC からでもスマホからでも同じ保管庫を編集できます（[Syncthing で PC とスマホを同期する](#syncthing-で-pc-とスマホを同期する)）。
 
 ## インストール（Windows）
 
@@ -13,6 +14,14 @@ TypeScript + React + CodeMirror 6 で作られたアプリで、サーバーは�
 - コード署名をしていないため、初回の実行時に Windows SmartScreen の警告が出ます（「詳細情報」→「実行」で起動できます）。
 - 新しいバージョンは、新しいインストーラをそのまま実行すれば上書きで更新できます。データ（`%APPDATA%\7SMent`）はそのまま残ります。
 - 自動アップデートには対応していません。
+
+## インストール（Android）
+
+`app-debug.apk`（[Android 版のビルド](#android-版のビルド)で作成）をスマホにコピーして開き、インストールします。
+
+- 初回は「提供元不明のアプリ」のインストールを許可する必要があります。
+- Android 7.0 以降に対応しています。
+- 新しいバージョンは、同じ PC でビルドした APK を上から入れれば更新できます。別の PC でビルドした APK は署名が違うため、一度アンインストールが必要です（フォルダ保管庫のデータはフォルダに残ります。アプリ内保管庫のデータは消えます）。
 
 ## ソースから起動
 
@@ -75,20 +84,62 @@ npm run installer                          # release/7SMent-Setup-0.3.0.exe を�
 
 GitHub の Releases でタグ `v0.3.0` のリリースを作り、`release/7SMent-Setup-0.3.0.exe` をアップロードします。インストーラのファイル名はバージョンから決まるので、ビルドの前にバージョンを上げてください。
 
+### Android 版のビルド
+
+JDK 21 と Android SDK（API 36）が必要です。JDK は `mise install` で入ります（`mise.toml`）。Android SDK は Android Studio、またはコマンドラインツールの `sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"` で入れます。
+SDK の場所は環境変数 `ANDROID_HOME` か `android/local.properties`（`sdk.dir=C:/Users/<ユーザー>/AppData/Local/Android/Sdk`）で指定します。
+
+```sh
+mise exec -- npm run apk   # 型チェック・ビルド後に android/app/build/outputs/apk/debug/app-debug.apk を作成
+mise exec -- npm run android   # Web 部分だけを android/ に反映（Android Studio で開いて実行するとき）
+```
+
+- 画面は PC 版と同じ `src/` をそのまま使います。Android 専用の処理は `src/storage/android.ts`（フォルダの読み書き）と `android/app/src/main/java/.../SafVaultPlugin.java`（Storage Access Framework）です。
+- アプリのバージョンは `package.json` の `version` から決まります（`0.3.0` → versionCode `300`）。
+- APK はデバッグ用の鍵で署名されます。
+
 ## 保管庫（データの保存先）
 
 | 種類 | 説明 |
 |---|---|
-| ブラウザ内保管庫 | 初期状態。IndexedDB に保存されます（貼り付けた画像も含む）。初回起動時にガイドページが入ります |
-| ローカルフォルダ | サイドバーの「フォルダを開く」から選択。1 ページ = 1 つの `.md` ファイルとして保存します。**既存の Obsidian 保管庫をそのまま開けます** |
+| ブラウザ内保管庫（Android: アプリ内保管庫） | 初期状態。IndexedDB に保存されます（貼り付けた画像も含む）。初回起動時にガイドページが入ります。端末の外とは同期しません |
+| フォルダ | サイドバーの「フォルダを開く」から選択。1 ページ = 1 つの `.md` ファイルとして保存します。**既存の Obsidian 保管庫や Syncthing の同期フォルダをそのまま開けます** |
 
-- フォルダ機能は File System Access API を使うため **Chrome / Edge**（またはデスクトップアプリ）が必要です。
-- ブラウザ版では、次回起動時に「フォルダに再接続」を押すとアクセス許可を再取得します。
-- `.` で始まるフォルダ（`.obsidian`、`.trash` など）は読み込みません。
+- フォルダ機能は File System Access API を使うため **Chrome / Edge**（またはデスクトップアプリ・Android アプリ）が必要です。
+- ブラウザ版では、次回起動時に「フォルダに再接続」を押すとアクセス許可を再取得します。Android 版は一度選んだフォルダをそのまま開きます。
+- `.` で始まるフォルダ（`.obsidian`、`.trash`、`.stversions` など）は読み込みません。
 - ピン留めと作成日時はフォルダ直下の `.7sment.json` に保存します。
 - 貼り付けた画像はフォルダ直下に保存します（Obsidian の初期設定と同じ場所）。
-- 他のアプリ（Obsidian など）でファイルを変更した場合、ウィンドウに戻ったときに再読み込みします。
+- 他のアプリ（Obsidian・Syncthing など）でファイルを変更した場合は、開いている間は 5 秒ごとと、アプリに戻ったときに取り込みます。変わったファイルだけを読み直します。
 - ファイル名に使えない文字（`/ \ : * ? " < > | [ ]`）をタイトルに含めると全角文字に置き換えます。
+
+## Syncthing で PC とスマホを同期する
+
+7SMent 自体は通信をしません。Syncthing で PC とスマホの同じフォルダを同期し、両方の 7SMent でそのフォルダを開きます。
+
+1. PC に [Syncthing](https://syncthing.net/downloads/) を、Android に Syncthing のアプリ（公式の Android アプリは開発終了のため、[Syncthing-Fork](https://github.com/Catfriend1/syncthing-android) など）を入れ、2 台を接続します。
+2. PC の保管庫にするフォルダ（例: `C:\Users\<ユーザー>\Notes`）を Syncthing で共有し、スマホ側の保存先（例: 内部ストレージの `Notes`）を決めます。既存の 7SMent のページを移すときは、ブラウザ / デスクトップ版で「Scrapbox 書出」した JSON を、フォルダを開いた後に「Scrapbox 取込」します。
+3. PC の 7SMent で「フォルダを開く」→ そのフォルダを選びます。
+4. Android の 7SMent で「フォルダを開く」→ Android のファイル選択画面で同期フォルダを選び、「このフォルダを使用」→「許可」を押します。
+
+どちらで編集しても、Syncthing が相手に届けたファイルを 7SMent が数秒以内に取り込みます。表示中のページも、カーソル位置を保ったまま書き換わります。
+
+### 同時に編集したとき（競合）
+
+- 2 台で同じページを同期前に編集すると、Syncthing は片方を `ページ名.sync-conflict-<日付>-<時刻>-<端末ID>.md` という競合ファイルとして残します。
+- 7SMent も、保存する直前にフォルダ上のファイルが他の端末で変わっていたら上書きせず、フォルダ上の版を表示し、こちらの編集を同じ形式の競合ファイル（端末 ID は `7SMENT`）に残します。日本語の変換中など、他の端末の変更を表示に反映する前に入力した内容も同じように競合として残します。
+- 競合ファイルはページとしては表示せず、そのページの上に「⚠ 同期の競合」として表示します。「差分を見る」で今の版との違いを確かめ、「この版を採用」か「破棄」を選びます。両方の内容を残したいときは、差分から必要な部分を本文にコピーしてから「破棄」します。
+- 元のページが削除・改名されている競合は、ページ一覧の上に表示され、「ページとして復元」できます。
+- ピン留め・作成日時（`.7sment.json`）は、両方の端末での変更をまとめて保存します。
+- 誤って消したときのために、Syncthing の「ファイルのバージョン管理」（例: ゴミ箱式）を有効にしておくと安心です（`.stversions` は 7SMent から見えません）。
+
+## スマホでの操作
+
+- 画面が狭いときは、サイドバー（☰）と右パネル（▤）を画面の端から重ねて表示します。🔍 で全文検索の欄を出します。
+- 編集中はキーボードの上にツールバーを出します: インデントを浅く / 深く、`[ ]`・`[[ ]]` リンク（選択中なら囲む）、`#` タグ、チェックボックス、画像の挿入（端末の写真から選択）、元に戻す / やり直す、キーボードを閉じる。
+- グラフは 2 本指で拡大縮小できます。
+- Android の戻るボタンは、開いている画面（パレット・サイドバーなど）を閉じ、次にタブの履歴を戻ります。履歴の先頭ではアプリを閉じます。
+- 「Scrapbox 書出」は保存先を選ぶ画面で保存します。
 
 ## 書き方
 
@@ -177,7 +228,7 @@ F1 はブラウザのヘルプを開かないように止めています。ヘ�
 
 ## 制限事項
 
-- フォルダ機能はブラウザでは Chrome / Edge のみ対応です（デスクトップアプリでは使えます）。
+- フォルダ機能はブラウザでは Chrome / Edge のみ対応です（デスクトップアプリ・Android アプリでは使えます）。
 - `![[ページ]]` はページの中身を埋め込まず、リンクとして表示します。
 - CRLF 改行のファイルは、保存時に LF に変わります。
 - Scrapbox 書出では、保管庫内の画像（`![[画像.png]]`）はファイル名の文字列のまま出力されます。
@@ -193,29 +244,35 @@ public/
   favicon.png      ブラウザ版のタブのアイコン
 electron/
   main.js          デスクトップアプリのメインプロセス（dist/ の配信、外部リンク、終了時の保存）
+android/           Android アプリ（Capacitor）。app/src/main/java/.../SafVaultPlugin.java がフォルダの読み書き
+capacitor.config.json  Android アプリの設定
 src/
   core/
     parser.ts      Obsidian + Scrapbox 記法のパーサ（行の種類、インライン要素、リンク抽出、リネーム）
     vault.ts       リンク索引（バックリンク、2-hop、タグ、グラフ、検索）
     title.ts       タイトルの正規化とリンク解決用キー
     fuzzy.ts       あいまい検索
+    conflict.ts    Syncthing の競合ファイル名の解析・作成
+    diff.ts        行単位の差分（競合の比較）
   storage/
     types.ts       保管庫の共通インターフェース
     idb.ts         ブラウザ内保管庫（IndexedDB）
     fs.ts          ローカルフォルダ（File System Access API）
+    android.ts     Android のフォルダ（SafVaultPlugin 経由）
   editor/
     Editor.tsx     CodeMirror 6 エディタ
     livePreview.ts カーソル行以外を装飾表示するデコレーション
     completion.ts  ページ名の補完
-    outline.ts     Enter での箇条書き継続、F1 での [ ] 囲み
-    imagePaste.ts  画像の貼り付け・ドロップ
+    outline.ts     Enter での箇条書き継続、F1 での [ ] 囲み、スマホ用ツールバーの操作
+    imagePaste.ts  画像の貼り付け・ドロップ・ファイル選択
   app/
-    store.ts       保管庫の状態管理（保存、リネーム、取り込み・書き出し）
+    store.ts       保管庫の状態管理（保存、他の端末の変更の取り込み、競合、リネーム、取り込み・書き出し）
     tabs.ts        タブと履歴
     nav.ts         画面遷移のコンテキスト
     actions.ts     新規ページ・今日のノート・テーマ・Scrapbox 取込 / 書出
     toast.ts       通知
     welcome.ts     初回起動時のガイドページ
-  components/      画面（ページ一覧、ページ、サイドバー、右パネル、グラフ、検索、パレット、ヘルプ）
+  components/      画面（ページ一覧、ページ、サイドバー、右パネル、グラフ、検索、パレット、ヘルプ、同期の競合）
+  platform.ts      Android アプリとして動いているか
   fs-access.d.ts   File System Access API の型定義（lib.dom に無い部分）
 ```

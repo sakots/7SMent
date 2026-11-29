@@ -1,3 +1,6 @@
+import { SystemBars, SystemBarsStyle } from '@capacitor/core';
+import { isAndroid } from '../platform';
+import { SafVault } from '../storage/android';
 import type { Nav } from './nav';
 import { store } from './store';
 import { toast } from './toast';
@@ -12,6 +15,12 @@ export function loadTheme(): Theme {
 export function applyTheme(theme: Theme): void {
   document.documentElement.dataset.theme = theme;
   localStorage.setItem(THEME_KEY, theme);
+  if (isAndroid) {
+    // ステータスバー・ナビゲーションバーをテーマに合わせる（Dark = 暗い背景に明るいアイコン）
+    const bar = getComputedStyle(document.documentElement).getPropertyValue('--bg-2').trim();
+    void SafVault.setBackgroundColor({ color: bar });
+    void SystemBars.setStyle({ style: theme === 'dark' ? SystemBarsStyle.Dark : SystemBarsStyle.Light });
+  }
 }
 
 export function newPage(nav: Nav): void {
@@ -56,10 +65,18 @@ export function importScrapboxFile(): void {
 }
 
 export function exportScrapboxFile(): void {
+  const name = `${store.storage?.name ?? '7sment'}-scrapbox.json`;
+  if (isAndroid) {
+    // WebView では a[download] が使えないので「名前を付けて保存」の画面を出す
+    SafVault.saveDocument({ name, mime: 'application/json', text: store.exportScrapbox() })
+      .then(({ saved }) => saved && toast('書き出しました'))
+      .catch((e) => toast(`書き出しに失敗しました: ${e}`, true));
+    return;
+  }
   const blob = new Blob([store.exportScrapbox()], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `${store.storage?.name ?? '7sment'}-scrapbox.json`;
+  a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }

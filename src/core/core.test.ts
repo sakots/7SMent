@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { conflictPathFor, parseConflictPath } from './conflict';
+import { diffLines } from './diff';
 import { analyzeLines, extractLinks, plainLine, renameInContent, summarize } from './parser';
 import { titleKey } from './title';
 import { VaultIndex, type Page } from './vault';
@@ -94,5 +96,33 @@ describe('VaultIndex', () => {
     index.set(page('A', '[[C]]'));
     expect(index.backlinks('B')).toEqual([]);
     expect(index.backlinkKeys('C')).toEqual([titleKey('A')]);
+  });
+});
+
+describe('parseConflictPath / conflictPathFor', () => {
+  it('Syncthing の競合ファイル名から元のファイルと日時・端末を取り出す', () => {
+    const c = parseConflictPath('sub/メモ.sync-conflict-20261129-101530-ABCDEFG.md');
+    expect(c).toEqual({ original: 'sub/メモ.md', time: new Date(2026, 10, 29, 10, 15, 30).getTime(), device: 'ABCDEFG' });
+    expect(parseConflictPath('メモ.md')).toBeNull();
+    expect(parseConflictPath('a.sync-conflict-x.md')).toBeNull();
+  });
+
+  it('7SMent が作る競合ファイル名は元に戻せる', () => {
+    const path = conflictPathFor('sub/v1.2 メモ.md', new Date(2026, 0, 2, 3, 4, 5));
+    expect(path).toBe('sub/v1.2 メモ.sync-conflict-20260102-030405-7SMENT.md');
+    expect(parseConflictPath(path)?.original).toBe('sub/v1.2 メモ.md');
+  });
+});
+
+describe('diffLines', () => {
+  it('変わった行だけを削除・追加にする', () => {
+    expect(diffLines('a\nb\nc\nd', 'a\nB\nc\nd\ne')).toEqual([
+      { type: 'same', text: 'a' },
+      { type: 'del', text: 'b' },
+      { type: 'add', text: 'B' },
+      { type: 'same', text: 'c' },
+      { type: 'same', text: 'd' },
+      { type: 'add', text: 'e' },
+    ]);
   });
 });

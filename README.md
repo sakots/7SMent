@@ -17,11 +17,12 @@ TypeScript + React + CodeMirror 6 で作られたアプリで、サーバーは�
 
 ## インストール（Android）
 
-`app-debug.apk`（[Android 版のビルド](#android-版のビルド)で作成）をスマホにコピーして開き、インストールします。
+[リリースページ](https://github.com/tempuraneco/7SMent/releases/latest) から `7SMent-<バージョン>.apk` をスマホでダウンロードして開き、インストールします。
 
 - 初回は「提供元不明のアプリ」のインストールを許可する必要があります。
 - Android 7.0 以降に対応しています。
-- 新しいバージョンは、同じ PC でビルドした APK を上から入れれば更新できます。別の PC でビルドした APK は署名が違うため、一度アンインストールが必要です（フォルダ保管庫のデータはフォルダに残ります。アプリ内保管庫のデータは消えます）。
+- 新しいバージョンは、新しい APK を上から入れれば更新できます。
+- APK はデバッグ用の鍵で署名しています。署名の違う APK（自分でビルドしたものなど）に入れ替えるときは、一度アンインストールが必要です（フォルダ保管庫のデータはフォルダに残ります。アプリ内保管庫のデータは消えます）。
 
 ## ソースから起動
 
@@ -80,9 +81,11 @@ git commit -am "0.3.0"
 git tag -a v0.3.0 -m "7SMent 0.3.0"
 git push origin main v0.3.0
 npm run installer                          # release/7SMent-Setup-0.3.0.exe を作成
+npm run apk                                # android/app/build/outputs/apk/debug/app-debug.apk を作成
 ```
 
-GitHub の Releases でタグ `v0.3.0` のリリースを作り、`release/7SMent-Setup-0.3.0.exe` をアップロードします。インストーラのファイル名はバージョンから決まるので、ビルドの前にバージョンを上げてください。
+GitHub の Releases でタグ `v0.3.0` のリリースを作り、`release/7SMent-Setup-0.3.0.exe` と、`app-debug.apk` を `7SMent-0.3.0.apk` に名前を変えたものをアップロードします。インストーラのファイル名と APK のバージョンは `package.json` から決まるので、ビルドの前にバージョンを上げてください。
+APK は同じデバッグ用の鍵（`%USERPROFILE%\.android\debug.keystore`）でビルドしないと、上書きで更新できません。
 
 ### Android 版のビルド
 

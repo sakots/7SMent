@@ -1,10 +1,11 @@
 import { App as NativeApp } from '@capacitor/app';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
+import { DEFAULT_OLLAMA_URL, aiSettings, listModels, startAiWriter, writeAiNote, writeAiNoteIfDue } from './app/aiWriter';
 import { applyTheme, deletePageWithConfirm, exportScrapboxFile, importScrapboxFile, loadTheme, newPage, openDailyNote, openRandomPage, type Theme } from './app/actions';
 import { type Nav, NavContext } from './app/nav';
 import { store, useStore } from './app/store';
 import { currentView, initialTabs, saveTabs, tabsReducer, type View } from './app/tabs';
-import { toastStore } from './app/toast';
+import { toast, toastStore } from './app/toast';
 import { GraphView } from './components/GraphView';
 import { HomeView } from './components/HomeView';
 import { HelpModal } from './components/HelpModal';
@@ -18,7 +19,7 @@ import { sanitizeTitle } from './core/title';
 import { isAndroid } from './platform';
 import { INTERNAL_VAULT_NAME } from './storage/idb';
 
-type Modal = 'switcher' | 'commands' | 'help' | null;
+type Modal = 'switcher' | 'commands' | 'help' | 'aiModel' | 'aiUrl' | null;
 
 /** 狭い画面（スマホ）: サイドバーと右パネルを重ねて出す */
 const NARROW = window.matchMedia('(max-width: 700px)');
@@ -81,6 +82,8 @@ export function App() {
   const [drawer, setDrawer] = useState<'sidebar' | 'panel' | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const toasts = useSyncExternalStore(toastStore.subscribe, toastStore.get);
+  /** 「モデルを選ぶ」で表示する、Ollama に入っているモデル */
+  const [aiModels, setAiModels] = useState<string[]>([]);
 
   const activeTab = tabs.tabs.find((t) => t.id === tabs.active) ?? tabs.tabs[0];
   const view = currentView(activeTab);
@@ -147,6 +150,8 @@ export function App() {
     };
   }, []);
 
+  useEffect(() => startAiWriter(), []);
+
   const focusSearch = () => {
     setSearchOpen(true);
     // 狭い画面では検索欄を出してからフォーカスする
@@ -157,6 +162,21 @@ export function App() {
   const onToggleSidebar = narrow ? () => setDrawer((d) => (d === 'sidebar' ? null : 'sidebar')) : toggleSidebar;
   const onTogglePanel = narrow ? () => setDrawer((d) => (d === 'panel' ? null : 'panel')) : togglePanel;
   const currentTitle = view.kind === 'page' ? (store.page(view.title)?.title ?? null) : null;
+
+  const toggleAi = () => {
+    const on = !aiSettings.enabled();
+    aiSettings.setEnabled(on);
+    toast(on ? 'AIの考察をオンにしました（前回から 1 時間以上たっていれば今から書きます）' : 'AIの考察をオフにしました');
+    writeAiNoteIfDue();
+  };
+  const chooseAiModel = () =>
+    void listModels()
+      .then((models) => {
+        if (models.length === 0) return toast('Ollama にモデルがありません。`ollama pull gemma3` などでモデルを入れてください', true);
+        setAiModels(models);
+        setModal('aiModel');
+      })
+      .catch((e: Error) => toast(e.message, true));
 
   const commands: Command[] = [
     { id: 'new', label: '新規ページ', keys: 'Alt+N', run: () => newPage(nav) },
@@ -196,6 +216,10 @@ export function App() {
     { id: 'idb', label: `${INTERNAL_VAULT_NAME}に切り替え`, run: () => void store.useBrowserVault() },
     { id: 'import', label: 'Scrapbox の JSON を取り込む', run: importScrapboxFile },
     { id: 'export', label: 'Scrapbox 形式の JSON に書き出す', run: exportScrapboxFile },
+    { id: 'ai-toggle', label: aiSettings.enabled() ? 'AIの考察（1時間ごと）をオフにする' : 'AIの考察（1時間ごと）をオンにする', run: toggleAi },
+    { id: 'ai-now', label: 'AIの考察を今すぐ書く', run: () => void writeAiNote().then((t) => t && nav.openPage(t)) },
+    { id: 'ai-model', label: `AIの考察: モデルを選ぶ（${aiSettings.model() || '未設定'}）`, run: chooseAiModel },
+    { id: 'ai-url', label: `AIの考察: Ollama の URL（${aiSettings.url()}）`, run: () => setModal('aiUrl') },
   ];
 
   const commandItems = (q: string): PickerItem[] =>
@@ -379,6 +403,37 @@ export function App() {
         )}
         {modal === 'commands' && <Picker placeholder="コマンドを入力…" items={commandItems} onClose={() => setModal(null)} />}
         {modal === 'help' && <HelpModal onClose={() => setModal(null)} />}
+        {modal === 'aiModel' && (
+          <Picker
+            placeholder="AI のモデルを選ぶ…"
+            items={(q) =>
+              aiModels
+                .filter((m) => !q || fuzzyScore(q, m) !== null)
+                .map((m) => ({
+                  id: m,
+                  label: m,
+                  detail: m === aiSettings.model() ? '使用中' : undefined,
+                  run: () => {
+                    aiSettings.setModel(m);
+                    toast(`AIの考察に「${m}」を使います`);
+                  },
+                }))
+            }
+            onClose={() => setModal(null)}
+          />
+        )}
+        {modal === 'aiUrl' && (
+          <Picker
+            placeholder={`Ollama の URL（既定: ${DEFAULT_OLLAMA_URL}）`}
+            items={(q) => {
+              const url = q.trim() || DEFAULT_OLLAMA_URL;
+              if (!/^https?:\/\/\S+$/.test(url)) return [];
+              return [{ id: 'url', label: q.trim() ? `「${url}」を使う` : `既定（${url}）に戻す`, run: () => aiSettings.setUrl(url) }];
+            }}
+            hint="Ollama を動かしている PC のアドレス。Enter で決定"
+            onClose={() => setModal(null)}
+          />
+        )}
 
         <div className="toasts">
           {toasts.map((t) => (

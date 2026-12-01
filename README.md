@@ -12,8 +12,8 @@ TypeScript + React + CodeMirror 6 で作られたアプリで、サーバーは�
 [リリースページ](https://github.com/tempuraneco/7SMent/releases/latest) から `7SMent-Setup-<バージョン>.exe` をダウンロードして実行します。
 
 - コード署名をしていないため、初回の実行時に Windows SmartScreen の警告が出ます（「詳細情報」→「実行」で起動できます）。
-- 新しいバージョンは、新しいインストーラをそのまま実行すれば上書きで更新できます。データ（`%APPDATA%\7SMent`）はそのまま残ります。
-- 自動アップデートには対応していません。
+- 0.5.0 以降は自動でアップデートします。起動時（と、その後 6 時間ごと）に新しいリリースを確かめ、裏でダウンロードし終えると「再起動して更新」するかを尋ねます。「あとで」を選ぶと、次にアプリを閉じたときに更新します。データ（`%APPDATA%\7SMent`）はそのまま残ります。
+- 0.4.0 以前からは自動では更新されないので、新しいインストーラを一度だけ手で実行してください（上書きで更新できます）。
 
 ## インストール（Android）
 
@@ -84,7 +84,12 @@ npm run installer                          # release/7SMent-Setup-0.3.0.exe を�
 npm run apk                                # android/app/build/outputs/apk/debug/app-debug.apk を作成
 ```
 
-GitHub の Releases でタグ `v0.3.0` のリリースを作り、`release/7SMent-Setup-0.3.0.exe` と、`app-debug.apk` を `7SMent-0.3.0.apk` に名前を変えたものをアップロードします。インストーラのファイル名と APK のバージョンは `package.json` から決まるので、ビルドの前にバージョンを上げてください。
+GitHub の Releases でタグ `v0.3.0` のリリースを作り、次のファイルをアップロードします。インストーラのファイル名と APK のバージョンは `package.json` から決まるので、ビルドの前にバージョンを上げてください。
+
+- `release/7SMent-Setup-0.3.0.exe`
+- `release/7SMent-Setup-0.3.0.exe.blockmap` と `release/latest.yml`（自動アップデートが新しいバージョンを見つけるのに使います。上げ忘れると自動アップデートが届きません）
+- `app-debug.apk` を `7SMent-0.3.0.apk` に名前を変えたもの
+
 APK は同じデバッグ用の鍵（`%USERPROFILE%\.android\debug.keystore`）でビルドしないと、上書きで更新できません。
 
 ### Android 版のビルド
@@ -224,6 +229,31 @@ Obsidian と Scrapbox の記法は同じページに混ぜて書けます。
 macOS では Ctrl の代わりに Cmd も使えます。
 F1 はブラウザのヘルプを開かないように止めています。ヘルプは F2（またはコマンドパレットの「ヘルプ」）で開きます。
 
+## AI の考察（Ollama）
+
+1 時間に 1 回、保管庫のページを PC 上で動く AI（[Ollama](https://ollama.com/)）に読ませ、書かれていることから発展させた考えを新しいページとして書かせます。初期状態ではオフです。
+
+1. Ollama をインストールして起動し、モデルを入れる（例: `ollama pull gemma3`）。
+2. コマンドパレット（Ctrl+P）で「AIの考察（1時間ごと）をオンにする」を選ぶ。前回から 1 時間以上たっていればすぐ書き始めます。
+
+- ページ名は `AIの考察 YYYY-MM-DD HH時` です。AI が書いたことを次の 3 か所で明示します。
+  - フロントマターの `ai_generated: true` と `ai_model: ollama/<モデル>`
+  - 冒頭の注記「🤖 この文章は AI（Ollama: <モデル>）が <日時> に、保管庫の <N> ページを読んで自動で書いたものです。人が書いた文章ではありません。」
+  - タグ `#AI生成`
+- AI に読ませるのは人が書いたページだけです（`ai_generated: true` のページは読ませないので、AI の考察が AI の考察をもとに増えていくことはありません）。
+- ローカルの AI が一度に読める量に合わせ、新しく更新した順に約 12,000 文字までを読ませます。それより多いときは、何ページ中何ページを読んだかを注記に書きます。
+- アプリを閉じていた間は書きません。次に起動したときに前回から 1 時間以上たっていれば 1 回だけ書きます。書けなかったとき（Ollama が止まっているなど）も、次に試すのは 1 時間後です。
+- 設定は端末ごとです（コマンドパレットから変更）。
+
+| コマンド | 内容 |
+|---|---|
+| AIの考察（1時間ごと）をオンにする / オフにする | 1 時間ごとの書き込みを切り替え |
+| AIの考察を今すぐ書く | すぐに 1 回書いて、そのページを開く |
+| AIの考察: モデルを選ぶ | Ollama に入っているモデルから選ぶ（未設定なら一覧の先頭のモデルを使う） |
+| AIの考察: Ollama の URL | 既定は `http://localhost:11434` |
+
+Syncthing で同期している場合、AI の考察をオンにするのは 1 台だけにしてください（台数分のページが書かれます）。Android 版は https で動くため、http の Ollama には接続できません。
+
 ## Scrapbox との相互変換
 
 - **取り込み**: Scrapbox のプロジェクト設定からエクスポートした JSON を「Scrapbox 取込」で読み込みます。作成日時・更新日時を引き継ぎ、行頭の字下げはタブに変換します。同名のページが既にある場合はスキップします。
@@ -246,7 +276,7 @@ build/
 public/
   favicon.png      ブラウザ版のタブのアイコン
 electron/
-  main.js          デスクトップアプリのメインプロセス（dist/ の配信、外部リンク、終了時の保存）
+  main.js          デスクトップアプリのメインプロセス（dist/ の配信、外部リンク、終了時の保存、自動アップデート）
 android/           Android アプリ（Capacitor）。app/src/main/java/.../SafVaultPlugin.java がフォルダの読み書き
 capacitor.config.json  Android アプリの設定
 src/
@@ -255,6 +285,7 @@ src/
     vault.ts       リンク索引（バックリンク、2-hop、タグ、グラフ、検索）
     title.ts       タイトルの正規化とリンク解決用キー
     fuzzy.ts       あいまい検索
+    aiNote.ts      AI の考察ページの組み立て（読ませるページの選択、AI が書いたことの明示）
     conflict.ts    Syncthing の競合ファイル名の解析・作成
     diff.ts        行単位の差分（競合の比較）
   storage/
@@ -273,6 +304,7 @@ src/
     tabs.ts        タブと履歴
     nav.ts         画面遷移のコンテキスト
     actions.ts     新規ページ・今日のノート・テーマ・Scrapbox 取込 / 書出
+    aiWriter.ts    1 時間ごとに Ollama で AI の考察を書く
     toast.ts       通知
     welcome.ts     初回起動時のガイドページ
   components/      画面（ページ一覧、ページ、サイドバー、右パネル、グラフ、検索、パレット、ヘルプ、同期の競合）

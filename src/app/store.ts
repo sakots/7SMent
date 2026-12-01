@@ -371,13 +371,19 @@ class VaultStore {
     for (let n = 2; ; n++) if (!this.exists(`${clean} ${n}`)) return `${clean} ${n}`;
   }
 
-  /** 新しいページを作る（同名があれば番号を付ける） */
+  /** 新しいページを作る（同名があれば番号を付ける）。開いたときにタイトルを選択状態にする */
   createPage(base = 'Untitled', content = ''): string {
+    const title = this.addPage(base, content);
+    this.justCreated = title;
+    return title;
+  }
+
+  /** 内容の決まったページを追加する（同名があれば番号を付ける） */
+  addPage(base: string, content: string): string {
     const title = this.uniqueTitle(base);
     const now = Date.now();
     this.putPage({ title, path: `${title}.md`, content, created: now, updated: now });
     this.saveMetaSoon();
-    this.justCreated = title;
     this.emit();
     return title;
   }

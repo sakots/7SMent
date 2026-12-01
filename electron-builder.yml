@@ -3,12 +3,18 @@ appId: io.github.tempuraneco.7sment
 productName: 7SMent
 directories:
   output: release
-# 画面は vite が dist/ に 1 つにまとめるので、node_modules は同梱しない
+# 画面（React・CodeMirror など）は vite が dist/ に 1 つにまとめるので devDependencies に置き、
+# package.json の dependencies にはメインプロセスが実行時に読むもの（electron-updater）だけを置く。
+# electron-builder は dependencies だけを node_modules として同梱する
 files:
   - dist/**/*
   - electron/**/*
   - package.json
-  - "!node_modules/**/*"
+# 自動アップデートの確認先。npm run installer は公開しないので、release/ の latest.yml・.exe・.blockmap を手でリリースに上げる
+publish:
+  provider: github
+  owner: tempuraneco
+  repo: 7SMent
 win:
   target: nsis
   icon: build/icon.ico

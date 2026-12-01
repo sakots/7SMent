@@ -13,7 +13,8 @@ export const WELCOME_PAGES: Array<{ title: string; content: string }> = [
 - ページ下部: Scrapbox 風の関連ページ（2-hop リンク）カード
 
 ## 操作
-- F2 … ヘルプ（ショートカット・記法の一覧）
+- Shift+F1 … ヘルプ（ショートカット・記法の一覧）
+- F2 … 開いているページの名前を変える
 - Ctrl+O … ページを開く / 作成
 - Ctrl+P … コマンドパレット
 - Ctrl+G … グラフビュー

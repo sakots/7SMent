@@ -1,4 +1,5 @@
 import { isAndroid } from '../platform';
+import { parseMeta } from './meta';
 import type { FileStat, StoredFile, VaultListing, VaultMeta, VaultStorage } from './types';
 
 const DB_NAME = '7sment';
@@ -79,7 +80,9 @@ export class IdbStorage implements VaultStorage {
   }
 
   async readMeta(): Promise<VaultMeta | null> {
-    return (await kvGet<VaultMeta>('meta')) ?? null;
+    // 古い版が保存した設定には folders などが無いので、フォルダ保管庫と同じ読み方でそろえる
+    const meta = await kvGet<VaultMeta>('meta');
+    return meta ? parseMeta(JSON.stringify(meta)) : null;
   }
 
   async writeMeta(meta: VaultMeta): Promise<void> {

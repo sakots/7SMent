@@ -1,6 +1,6 @@
 import type { VaultMeta } from './types';
 
-/** フォルダ保管庫の設定ファイル（ピン留め・作成日時） */
+/** フォルダ保管庫の設定ファイル（ピン留め・作成日時・フォルダ） */
 export const META_FILE = '.7sment.json';
 
 /**
@@ -16,10 +16,12 @@ export function parseMeta(text: string | null | undefined): VaultMeta | null {
     return null;
   }
   if (!raw || typeof raw !== 'object') return null;
-  const pinned = 'pinned' in raw && Array.isArray(raw.pinned) ? raw.pinned.filter((k): k is string => typeof k === 'string') : [];
+  const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((k): k is string => typeof k === 'string') : []);
+  const pinned = 'pinned' in raw ? strings(raw.pinned) : [];
   const created: Record<string, number> = {};
   if ('created' in raw && raw.created && typeof raw.created === 'object') {
     for (const [k, v] of Object.entries(raw.created)) if (typeof v === 'number' && Number.isFinite(v)) created[k] = v;
   }
-  return { pinned, created };
+  const folders = 'folders' in raw ? strings(raw.folders).filter((f) => f.endsWith('/')) : [];
+  return { pinned, created, folders };
 }

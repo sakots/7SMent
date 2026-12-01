@@ -1,12 +1,13 @@
 import { useSyncExternalStore } from 'react';
 import { type ConflictName, conflictPathFor, parseConflictPath } from '../core/conflict';
 import { extractImages, isImagePath, renameInContent } from '../core/parser';
+import { ancestors, isInside } from '../core/folders';
 import { dirOf, sanitizeTitle, titleFromPath, titleKey } from '../core/title';
 import { VaultIndex, type Page } from '../core/vault';
 import { isAndroid } from '../platform';
 import { AndroidStorage, SafVault } from '../storage/android';
 import { FsStorage } from '../storage/fs';
-import { IdbStorage, kvGet, kvSet } from '../storage/idb';
+import { INTERNAL_VAULT_NAME, IdbStorage, kvGet, kvSet } from '../storage/idb';
 import type { FileStat, StoredFile, VaultMeta, VaultStorage } from '../storage/types';
 import { toast } from './toast';
 import { WELCOME_PAGES } from './welcome';
@@ -49,9 +50,13 @@ interface MetaChanges {
   pinAdd: Set<string>;
   pinRemove: Set<string>;
   createdRemove: Set<string>;
+  folderAdd: Set<string>;
+  folderRemove: Set<string>;
 }
 
-const noMetaChanges = (): MetaChanges => ({ pinAdd: new Set(), pinRemove: new Set(), createdRemove: new Set() });
+const noMetaChanges = (): MetaChanges => ({ pinAdd: new Set(), pinRemove: new Set(), createdRemove: new Set(), folderAdd: new Set(), folderRemove: new Set() });
+
+const emptyMeta = (): VaultMeta => ({ pinned: [], created: {}, folders: [] });
 
 const normalizeNewlines = (s: string): string => s.replace(/\r\n?/g, '\n');
 
@@ -60,7 +65,7 @@ class VaultStore {
   error = '';
   storage: VaultStorage | null = null;
   index = new VaultIndex();
-  meta: VaultMeta = { pinned: [], created: {} };
+  meta: VaultMeta = emptyMeta();
 
   private version = 0;
   private listeners = new Set<() => void>();
@@ -171,30 +176,85 @@ class VaultStore {
     return new AndroidStorage(uri, name);
   }
 
-  /** フォルダを保管庫として開く（ユーザー操作から呼ぶこと） */
-  async openFolder(): Promise<void> {
-    if (isAndroid) {
-      try {
-        const storage = await this.pickAndroidFolder();
-        if (storage) await this.load(storage);
-      } catch (e) {
-        toast(`フォルダを開けませんでした: ${e}`, true);
-      }
-      return;
-    }
+  /** フォルダを選ばせ、次回の起動でも開くよう覚える。キャンセルなら null */
+  private async pickFolder(): Promise<VaultStorage | null> {
+    if (isAndroid) return this.pickAndroidFolder();
     if (!window.showDirectoryPicker) {
       toast('このブラウザはフォルダへのアクセスに対応していません（Chrome / Edge を使ってください）', true);
-      return;
+      return null;
     }
     let handle: FileSystemDirectoryHandle;
     try {
       handle = await window.showDirectoryPicker({ id: '7sment-vault', mode: 'readwrite' });
     } catch {
-      return; // キャンセル
+      return null; // キャンセル
     }
     await kvSet('fsHandle', handle);
     await kvSet('mode', 'fs');
-    await this.load(new FsStorage(handle));
+    return new FsStorage(handle);
+  }
+
+  /** フォルダを保管庫として開く（ユーザー操作から呼ぶこと） */
+  async openFolder(): Promise<void> {
+    try {
+      const storage = await this.pickFolder();
+      if (storage) await this.load(storage);
+    } catch (e) {
+      toast(`フォルダを開けませんでした: ${e}`, true);
+    }
+  }
+
+  /**
+   * 保存先をフォルダに変える: アプリ内保管庫のページ・画像・設定を選んだフォルダへ書き出し、以後はそのフォルダを開く。
+   * フォルダに同じ名前のファイルがあれば上書きしない。アプリ内保管庫の中身は消さずに残す（ユーザー操作から呼ぶこと）。
+   * proceed: 選ばれたフォルダ名を見て続けるかを決める（false ならフォルダを開かずに終わる）
+   */
+  async moveVaultToFolder(proceed: (folderName: string) => boolean): Promise<void> {
+    const from = this.storage;
+    if (from?.kind !== 'idb') return;
+    let target: VaultStorage | null;
+    try {
+      target = await this.pickFolder();
+    } catch (e) {
+      toast(`フォルダを開けませんでした: ${e}`, true);
+      return;
+    }
+    if (!target) return;
+    if (!proceed(target.name)) {
+      // pickFolder が次回に開くフォルダとして覚えたものを戻す
+      await kvSet('mode', 'idb');
+      return;
+    }
+    await this.flush();
+    try {
+      const listing = await target.list();
+      const taken = new Set([...listing.files.map((f) => f.path), ...listing.assets].map((p) => p.toLowerCase()));
+      let copied = 0;
+      let skipped = 0;
+      for (const page of this.index.pages.values()) {
+        if (taken.has(page.path.toLowerCase())) skipped++;
+        else {
+          await target.write(page.path, page.content);
+          copied++;
+        }
+      }
+      for (const path of new Set(this.assets.values())) {
+        const blob = taken.has(path.toLowerCase()) ? null : await from.readAsset(path);
+        if (blob) await target.writeAsset(path, blob);
+      }
+      const disk = (await target.readMeta()) ?? emptyMeta();
+      await target.writeMeta({
+        pinned: [...new Set([...disk.pinned, ...this.meta.pinned])],
+        created: { ...this.meta.created, ...disk.created },
+        folders: [...new Set([...disk.folders, ...this.meta.folders])],
+      });
+      await this.load(target);
+      const note = skipped ? `（${skipped} ページは同じ名前のファイルがフォルダにあったので移していません。${INTERNAL_VAULT_NAME}に残っています）` : '';
+      toast(`保存先を「${target.name}」に変えました。${copied} ページを移しました${note}`, skipped > 0);
+    } catch (e) {
+      toast(`フォルダへの書き出しに失敗しました: ${e}。${INTERNAL_VAULT_NAME}の中身はそのまま残っています`, true);
+      await this.useBrowserVault();
+    }
   }
 
   async reconnectFolder(): Promise<void> {
@@ -228,7 +288,7 @@ class VaultStore {
     this.emit();
     try {
       const { files, assets, metaUpdated } = await storage.loadAll();
-      const meta = (await storage.readMeta()) ?? { pinned: [], created: {} };
+      const meta = (await storage.readMeta()) ?? emptyMeta();
       this.storage = storage;
       this.meta = meta;
       this.metaUpdated = metaUpdated;
@@ -372,17 +432,17 @@ class VaultStore {
   }
 
   /** 新しいページを作る（同名があれば番号を付ける）。開いたときにタイトルを選択状態にする */
-  createPage(base = 'Untitled', content = ''): string {
-    const title = this.addPage(base, content);
+  createPage(base = 'Untitled', content = '', folder = ''): string {
+    const title = this.addPage(base, content, folder);
     this.justCreated = title;
     return title;
   }
 
-  /** 内容の決まったページを追加する（同名があれば番号を付ける） */
-  addPage(base: string, content: string): string {
+  /** 内容の決まったページを追加する（同名があれば番号を付ける）。folder は `a/b/` の形 */
+  addPage(base: string, content: string, folder = ''): string {
     const title = this.uniqueTitle(base);
     const now = Date.now();
-    this.putPage({ title, path: `${title}.md`, content, created: now, updated: now });
+    this.putPage({ title, path: `${folder}${title}.md`, content, created: now, updated: now });
     this.saveMetaSoon();
     this.emit();
     return title;
@@ -508,6 +568,139 @@ class VaultStore {
     }
   }
 
+  /** フォルダの一覧（`a/` `a/b/` …）。アプリで作ったフォルダと、ページが入っているフォルダ */
+  folders(): string[] {
+    const set = new Set(this.meta.folders);
+    for (const p of this.index.pages.values()) for (const d of ancestors(dirOf(p.path))) set.add(d);
+    return [...set].sort((a, b) => a.localeCompare(b, 'ja'));
+  }
+
+  private folderExists(dir: string): boolean {
+    return this.folders().some((f) => f.toLowerCase() === dir.toLowerCase());
+  }
+
+  /** フォルダを作る（親のフォルダもまとめて）。dir は normalizeFolder で作ったもの */
+  createFolder(dir: string): string | null {
+    if (this.folderExists(dir)) return `フォルダ「${dir.slice(0, -1)}」は既にあります`;
+    for (const d of ancestors(dir)) {
+      if (this.meta.folders.includes(d)) continue;
+      this.meta.folders = [...this.meta.folders, d];
+      this.metaChanges.folderRemove.delete(d);
+      this.metaChanges.folderAdd.add(d);
+    }
+    this.saveMetaSoon();
+    this.emit();
+    return null;
+  }
+
+  /** ページのファイルを newPath に移す（タイトルは変えない） */
+  private async relocate(page: Page, newPath: string): Promise<void> {
+    const storage = this.storage;
+    if (!storage) return;
+    await this.flushPath(page.path);
+    const current = this.index.get(page.title) ?? page;
+    this.index.set({ ...current, path: newPath });
+    this.disk.delete(page.path);
+    this.disk.set(newPath, { content: current.content, updated: NaN });
+    this.external.set(newPath, this.externalRevision(page.path));
+    await storage.write(newPath, current.content);
+    await storage.remove(page.path);
+  }
+
+  private pathTaken(path: string, except?: string): boolean {
+    const lower = path.toLowerCase();
+    for (const p of this.index.pages.values()) if (p.path !== except && p.path.toLowerCase() === lower) return true;
+    return false;
+  }
+
+  /** ページをフォルダ（'' は保管庫の直下）へ移す。失敗時はエラーメッセージを返す */
+  async movePage(title: string, folder: string): Promise<string | null> {
+    const page = this.index.get(title);
+    if (!page || !this.storage) return 'ページが見つかりません';
+    const newPath = `${folder}${page.path.slice(dirOf(page.path).length)}`;
+    if (newPath === page.path) return null;
+    if (this.pathTaken(newPath, page.path)) return `移動先に同じ名前のページ「${titleFromPath(newPath)}」があります`;
+    try {
+      await this.relocate(page, newPath);
+    } catch (e) {
+      return `ファイルの移動に失敗しました: ${e}`;
+    }
+    this.emit();
+    return null;
+  }
+
+  /** フォルダの名前を変える（中のページ・画像・下のフォルダも移す）。to は新しいパス */
+  async renameFolder(from: string, to: string): Promise<string | null> {
+    const storage = this.storage;
+    if (!storage) return '保管庫が開いていません';
+    if (from === to) return null;
+    if (isInside(to, from)) return 'フォルダを自分の中には移せません';
+    if (this.folderExists(to) && to.toLowerCase() !== from.toLowerCase()) return `フォルダ「${to.slice(0, -1)}」は既にあります`;
+    const swap = (path: string) => to + path.slice(from.length);
+    const pages = [...this.index.pages.values()].filter((p) => isInside(p.path, from));
+    try {
+      for (const p of pages) await this.relocate(p, swap(p.path));
+      for (const path of new Set(this.assets.values())) {
+        if (!isInside(path, from)) continue;
+        const blob = await storage.readAsset(path);
+        if (!blob) continue;
+        await storage.writeAsset(swap(path), blob);
+        await storage.removeAsset(path);
+        this.forgetAsset(path);
+        this.registerAsset(swap(path));
+      }
+    } catch (e) {
+      this.emit();
+      return `フォルダの移動に失敗しました: ${e}`;
+    }
+    const moved = this.meta.folders.filter((f) => isInside(f, from));
+    this.meta.folders = this.meta.folders.filter((f) => !isInside(f, from));
+    for (const f of moved) {
+      this.metaChanges.folderAdd.delete(f);
+      this.metaChanges.folderRemove.add(f);
+    }
+    for (const f of [...ancestors(to), ...moved.map(swap)]) {
+      if (!this.meta.folders.includes(f)) this.meta.folders.push(f);
+      this.metaChanges.folderRemove.delete(f);
+      this.metaChanges.folderAdd.add(f);
+    }
+    this.saveMetaSoon();
+    // フォルダ保管庫では空になった元のフォルダも消す
+    if (storage.kind === 'fs') await this.removeEmptyDirs(storage, [from, ...moved]);
+    this.emit();
+    return null;
+  }
+
+  /** 空のフォルダを消す。ページや画像が入っていれば消さずにエラーメッセージを返す */
+  async deleteFolder(dir: string): Promise<string | null> {
+    const storage = this.storage;
+    if (!storage) return '保管庫が開いていません';
+    const pages = [...this.index.pages.values()].filter((p) => isInside(p.path, dir)).length;
+    const images = [...new Set(this.assets.values())].filter((p) => isInside(p, dir)).length;
+    if (pages + images > 0) return `フォルダ「${dir.slice(0, -1)}」にはページ・画像が ${pages + images} 個入っているので削除できません`;
+    const removed = this.meta.folders.filter((f) => isInside(f, dir));
+    this.meta.folders = this.meta.folders.filter((f) => !isInside(f, dir));
+    for (const f of removed) {
+      this.metaChanges.folderAdd.delete(f);
+      this.metaChanges.folderRemove.add(f);
+    }
+    this.saveMetaSoon();
+    if (storage.kind === 'fs') await this.removeEmptyDirs(storage, [dir, ...removed]);
+    this.emit();
+    return null;
+  }
+
+  /** 空になったフォルダを深い順に消す（別のファイルが残っていて消せなくても構わない） */
+  private async removeEmptyDirs(storage: VaultStorage, dirs: string[]): Promise<void> {
+    for (const d of [...new Set(dirs)].sort((a, b) => b.length - a.length)) {
+      try {
+        await storage.remove(d.slice(0, -1));
+      } catch {
+        // 中に .obsidian などのファイルが残っている
+      }
+    }
+  }
+
   togglePin(title: string): void {
     const key = titleKey(title);
     const pin = !this.meta.pinned.includes(key);
@@ -613,12 +806,14 @@ class VaultStore {
   /** フォルダ上の設定に、この端末でのまだ書いていない変更を重ねる */
   private mergeMeta(disk: VaultMeta | null): void {
     if (!disk) return;
-    const { pinAdd, pinRemove, createdRemove } = this.metaChanges;
-    const pinned = (Array.isArray(disk.pinned) ? disk.pinned : []).filter((k) => !pinRemove.has(k));
+    const { pinAdd, pinRemove, createdRemove, folderAdd, folderRemove } = this.metaChanges;
+    const pinned = disk.pinned.filter((k) => !pinRemove.has(k));
     for (const k of pinAdd) if (!pinned.includes(k)) pinned.push(k);
     const created = { ...disk.created, ...this.meta.created };
     for (const k of createdRemove) delete created[k];
-    this.meta = { pinned, created };
+    const folders = disk.folders.filter((f) => !folderRemove.has(f));
+    for (const f of folderAdd) if (!folders.includes(f)) folders.push(f);
+    this.meta = { pinned, created, folders };
     for (const [key, p] of this.index.pages) {
       const c = created[key];
       if (c !== undefined && c !== p.created) this.index.pages.set(key, { ...p, created: c });

@@ -1,6 +1,7 @@
 import { SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { isAndroid } from '../platform';
 import { SafVault } from '../storage/android';
+import { INTERNAL_VAULT_NAME } from '../storage/idb';
 import type { Nav } from './nav';
 import { store } from './store';
 import { toast } from './toast';
@@ -23,8 +24,9 @@ export function applyTheme(theme: Theme): void {
   }
 }
 
-export function newPage(nav: Nav): void {
-  nav.openPage(store.createPage());
+/** 新しいページを作って開く。folder（`a/b/` の形）を渡すとそのフォルダの中に作る */
+export function newPage(nav: Nav, folder = ''): void {
+  nav.openPage(store.createPage('Untitled', '', folder));
 }
 
 export function openDailyNote(nav: Nav): void {
@@ -45,6 +47,17 @@ export async function deletePageWithConfirm(nav: Nav, title: string): Promise<vo
   if (!confirm(`「${title}」を削除しますか？${note}`)) return;
   await store.deletePage(title);
   nav.open({ kind: 'home' });
+}
+
+/** アプリ内保管庫のページ・画像を選んだフォルダへ移し、以後はそのフォルダに保存する（フォルダを選んだあとで確かめる） */
+export async function moveVaultWithConfirm(): Promise<void> {
+  // フォルダ選択はクリック直後でないと開けないので、確認はフォルダを選んだあとに出す
+  await store.moveVaultToFolder((folder) =>
+    confirm(
+      `${INTERNAL_VAULT_NAME}の ${store.index.pages.size} ページと画像を「${folder}」に .md ファイルとして書き出し、以後はこのフォルダに保存します。\n` +
+        `フォルダに同じ名前のファイルがあるページは上書きせずに残します。${INTERNAL_VAULT_NAME}の中身は消しません。`,
+    ),
+  );
 }
 
 export function importScrapboxFile(): void {

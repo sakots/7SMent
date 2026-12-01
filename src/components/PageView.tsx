@@ -11,6 +11,9 @@ import { EmptyCard, PageCard } from './PageCard';
 
 const dateFormat = new Intl.DateTimeFormat('ja-JP', { dateStyle: 'medium', timeStyle: 'short' });
 
+/** F2: 開いているページの名前の欄にカーソルを移し、全選択する */
+export const RENAME_EVENT = '7sment:rename-page';
+
 export function PageView({ title }: { title: string }) {
   const store = useStore();
   const nav = useNav();
@@ -30,6 +33,15 @@ export function PageView({ title }: { title: string }) {
     input.focus();
     input.select();
   }, [store, displayTitle]);
+
+  useEffect(() => {
+    const onRename = () => {
+      titleInput.current?.focus();
+      titleInput.current?.select();
+    };
+    window.addEventListener(RENAME_EVENT, onRename);
+    return () => window.removeEventListener(RENAME_EVENT, onRename);
+  }, []);
 
   const ctx: PreviewContext = {
     exists: (t) => store.exists(t),

@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 
 const SHORTCUTS: Array<[keys: string, action: string]> = [
-  ['F2', 'このヘルプを表示 / 閉じる'],
+  ['Shift+F1', 'このヘルプを表示 / 閉じる'],
+  ['F2', '開いているページの名前を変える'],
   ['Ctrl+O', 'ページを開く / 作成'],
   ['Ctrl+P', 'コマンドパレット'],
   ['Ctrl+G', 'グラフビュー'],
@@ -30,7 +31,7 @@ const NOTATION: Array<[syntax: string, meaning: string]> = [
   ['- [ ] タスク', 'チェックボックス'],
 ];
 
-/** F2 で開くショートカット・記法の一覧 */
+/** Shift+F1 で開くショートカット・記法の一覧 */
 export function HelpModal({ onClose }: { onClose(): void }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => ref.current?.focus(), []);
@@ -75,7 +76,7 @@ export function HelpModal({ onClose }: { onClose(): void }) {
             ))}
           </tbody>
         </table>
-        <div className="picker-hint muted">macOS では Ctrl の代わりに Cmd も使えます ・ Esc / F2: 閉じる</div>
+        <div className="picker-hint muted">macOS では Ctrl の代わりに Cmd も使えます ・ Esc / Shift+F1: 閉じる</div>
       </div>
     </div>
   );

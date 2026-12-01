@@ -1,7 +1,7 @@
 import { App as NativeApp } from '@capacitor/app';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { DEFAULT_OLLAMA_URL, aiSettings, listModels, startAiWriter, writeAiNote, writeAiNoteIfDue } from './app/aiWriter';
-import { applyTheme, deletePageWithConfirm, exportScrapboxFile, importScrapboxFile, loadTheme, newPage, openDailyNote, openRandomPage, type Theme } from './app/actions';
+import { applyTheme, deletePageWithConfirm, exportScrapboxFile, importScrapboxFile, loadTheme, moveVaultWithConfirm, newPage, openDailyNote, openRandomPage, type Theme } from './app/actions';
 import { checkAndroidUpdate } from './app/androidUpdate';
 import { type Nav, NavContext } from './app/nav';
 import { store, useStore } from './app/store';
@@ -10,17 +10,18 @@ import { toast, toastStore } from './app/toast';
 import { GraphView } from './components/GraphView';
 import { HomeView } from './components/HomeView';
 import { HelpModal } from './components/HelpModal';
-import { PageView } from './components/PageView';
+import { PageView, RENAME_EVENT } from './components/PageView';
 import { Picker, type PickerItem } from './components/Picker';
 import { RightPanel } from './components/RightPanel';
 import { SearchView } from './components/SearchView';
 import { Sidebar } from './components/Sidebar';
 import { fuzzyScore } from './core/fuzzy';
+import { normalizeFolder } from './core/folders';
 import { sanitizeTitle } from './core/title';
 import { isAndroid } from './platform';
 import { INTERNAL_VAULT_NAME } from './storage/idb';
 
-type Modal = 'switcher' | 'commands' | 'help' | 'aiModel' | 'aiUrl' | null;
+type Modal = 'switcher' | 'commands' | 'help' | 'aiModel' | 'aiUrl' | 'moveTo' | 'newFolder' | null;
 
 /** 狭い画面（スマホ）: サイドバーと右パネルを重ねて出す */
 const NARROW = window.matchMedia('(max-width: 700px)');
@@ -184,6 +185,25 @@ export function App() {
       })
       .catch((e: Error) => toast(e.message, true));
 
+  /** フォルダを選ぶ一覧（a 保管庫の直下、b 既にあるフォルダ、c 入力した名前で新しく作る） */
+  const folderItems = (q: string, run: (dir: string) => void): PickerItem[] => {
+    const folders = ['', ...store.folders()];
+    const items = folders
+      .map((f) => ({ f, s: q ? fuzzyScore(q, f || '/') : 0 }))
+      .filter((x) => x.s !== null)
+      .sort((a, b) => b.s! - a.s!)
+      .map(({ f }) => ({ id: f || '/', label: f ? f.slice(0, -1) : '（保管庫の直下）', run: () => run(f) }));
+    const typed = normalizeFolder(q);
+    if (typed && !folders.some((f) => f.toLowerCase() === typed.toLowerCase())) {
+      items.push({ id: '__new', label: `フォルダ「${typed.slice(0, -1)}」を作って選ぶ`, run: () => run(typed) });
+    }
+    return items;
+  };
+  const moveCurrentPage = (dir: string) => {
+    if (!currentTitle) return;
+    void store.movePage(currentTitle, dir).then((err) => toast(err ?? `「${currentTitle}」を${dir ? `フォルダ「${dir.slice(0, -1)}」` : '保管庫の直下'}へ移しました`, !!err));
+  };
+
   const commands: Command[] = [
     { id: 'new', label: '新規ページ', keys: 'Alt+N', run: () => newPage(nav) },
     { id: 'switcher', label: 'ページを開く / 作成', keys: 'Ctrl+O', run: () => setModal('switcher') },
@@ -199,10 +219,17 @@ export function App() {
     { id: 'sidebar', label: '左サイドバーの表示切替', run: onToggleSidebar },
     { id: 'panel', label: '右パネルの表示切替', run: onTogglePanel },
     { id: 'theme', label: 'テーマ切替（ダーク / ライト）', run: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')) },
-    { id: 'help', label: 'ヘルプ（ショートカット・記法の一覧）', keys: 'F2', run: () => setModal('help') },
+    { id: 'help', label: 'ヘルプ（ショートカット・記法の一覧）', keys: 'Shift+F1', run: () => setModal('help') },
+    {
+      id: 'new-folder',
+      label: '新しいフォルダを作る',
+      run: () => setModal('newFolder'),
+    },
     ...(currentTitle
       ? [
           { id: 'pin', label: store.isPinned(currentTitle) ? 'ピン留めを外す' : 'ピン留めする', run: () => store.togglePin(currentTitle) },
+          { id: 'rename', label: 'このページの名前を変える', keys: 'F2', run: () => window.dispatchEvent(new Event(RENAME_EVENT)) },
+          { id: 'move', label: 'このページをフォルダへ移動', run: () => setModal('moveTo') },
           {
             id: 'delete',
             label: 'このページを削除',
@@ -218,6 +245,9 @@ export function App() {
             run: () => void store.openFolder(),
           },
         ]
+      : []),
+    ...(store.folderSupported && store.storage?.kind === 'idb'
+      ? [{ id: 'move-vault', label: `保存先をフォルダに変える（${INTERNAL_VAULT_NAME}のページを移す）`, run: () => void moveVaultWithConfirm() }]
       : []),
     { id: 'idb', label: `${INTERNAL_VAULT_NAME}に切り替え`, run: () => void store.useBrowserVault() },
     { id: 'import', label: 'Scrapbox の JSON を取り込む', run: importScrapboxFile },
@@ -267,7 +297,8 @@ export function App() {
       else if (e.altKey && !mod && key === 'w') dispatch({ type: 'close', id: tabs.active });
       else if (e.altKey && !mod && e.key === 'ArrowLeft') dispatch({ type: 'back' });
       else if (e.altKey && !mod && e.key === 'ArrowRight') dispatch({ type: 'forward' });
-      else if (!mod && !e.altKey && !e.shiftKey && e.key === 'F2') setModal((m) => (m === 'help' ? null : 'help'));
+      else if (!mod && !e.altKey && !e.shiftKey && e.key === 'F2') window.dispatchEvent(new Event(RENAME_EVENT));
+      else if (!mod && !e.altKey && e.shiftKey && e.key === 'F1') setModal((m) => (m === 'help' ? null : 'help'));
       else handled = false;
       if (handled) {
         e.preventDefault();
@@ -409,6 +440,30 @@ export function App() {
         )}
         {modal === 'commands' && <Picker placeholder="コマンドを入力…" items={commandItems} onClose={() => setModal(null)} />}
         {modal === 'help' && <HelpModal onClose={() => setModal(null)} />}
+        {modal === 'moveTo' && currentTitle && (
+          <Picker placeholder={`「${currentTitle}」の移動先のフォルダ…`} items={(q) => folderItems(q, moveCurrentPage)} hint="新しい名前を入力するとフォルダを作って移します" onClose={() => setModal(null)} />
+        )}
+        {modal === 'newFolder' && (
+          <Picker
+            placeholder="新しいフォルダの名前…"
+            items={(q) => {
+              const dir = normalizeFolder(q);
+              if (!dir) return [];
+              return [
+                {
+                  id: dir,
+                  label: `フォルダ「${dir.slice(0, -1)}」を作る`,
+                  run: () => {
+                    const err = store.createFolder(dir);
+                    toast(err ?? `フォルダ「${dir.slice(0, -1)}」を作りました`, !!err);
+                  },
+                },
+              ];
+            }}
+            hint="a/b のように / で区切ると、フォルダの中にフォルダを作ります"
+            onClose={() => setModal(null)}
+          />
+        )}
         {modal === 'aiModel' && (
           <Picker
             placeholder="AI のモデルを選ぶ…"

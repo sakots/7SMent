@@ -15,6 +15,8 @@ export interface VaultMeta {
   pinned: string[];
   /** 作成日時（titleKey → epoch ms）。ファイルシステムは作成日時を返さないため保管庫側で保持する */
   created: Record<string, number>;
+  /** アプリで作ったフォルダ（`a/b/` の形）。ページが入っていないフォルダも残すため保管庫側で持つ */
+  folders: string[];
 }
 
 export interface VaultListing<F> {

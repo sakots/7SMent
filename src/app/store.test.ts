@@ -132,3 +132,60 @@ describe('sync', () => {
     }
   });
 });
+
+describe('folders', () => {
+  it('作ったフォルダは空でも残り、.7sment.json に保存される', async () => {
+    expect(store.createFolder('メモ/日記/')).toBeNull();
+    expect(store.folders()).toEqual(['メモ/', 'メモ/日記/']);
+    expect(store.createFolder('メモ/')).toMatch(/既にあります/);
+    await store.flush();
+    expect((JSON.parse(mem.files.get('.7sment.json')!.content) as VaultMeta).folders.sort()).toEqual(['メモ/', 'メモ/日記/']);
+  });
+
+  it('ページを移すとファイルが移り、タイトルとリンクはそのまま', async () => {
+    store.savePage('B', 'see [[A]]', 0);
+    expect(await store.movePage('A', 'sub/')).toBeNull();
+    await store.flush();
+    expect(mem.files.has('A.md')).toBe(false);
+    expect(mem.files.get('sub/A.md')!.content).toBe('one\ntwo');
+    expect(store.page('A')!.path).toBe('sub/A.md');
+    expect(store.index.backlinks('A').map((b) => b.page.title)).toEqual(['B']);
+    // 他の端末からの変更の確認でも消えない
+    await store.refreshFromDisk();
+    expect(store.page('A')!.path).toBe('sub/A.md');
+  });
+
+  it('移動先に同じ名前のファイルがあれば移さない', async () => {
+    mem.touch('sub/A.md', 'other');
+    await internals.load(mem);
+    expect(await store.movePage('A', 'sub/')).toMatch(/同じ名前/);
+    expect(mem.files.get('A.md')!.content).toBe('one\ntwo');
+  });
+
+  it('フォルダの名前を変えると中のページと下のフォルダも移る', async () => {
+    store.createFolder('old/inner/');
+    await store.movePage('A', 'old/');
+    await store.movePage('B', 'old/inner/');
+    expect(await store.renameFolder('old/', 'new/')).toBeNull();
+    await store.flush();
+    expect([...mem.files.keys()].filter((p) => p.endsWith('.md')).sort()).toEqual(['new/A.md', 'new/inner/B.md']);
+    expect(store.folders()).toEqual(['new/', 'new/inner/']);
+    expect(await store.renameFolder('new/', 'new/inner/x/')).toMatch(/自分の中/);
+  });
+
+  it('中身のあるフォルダは削除できず、空なら削除できる', async () => {
+    store.createFolder('full/');
+    store.createFolder('empty/');
+    await store.movePage('A', 'full/');
+    expect(await store.deleteFolder('full/')).toMatch(/削除できません/);
+    expect(await store.deleteFolder('empty/')).toBeNull();
+    expect(store.folders()).toEqual(['full/']);
+  });
+
+  it('他の端末で作ったフォルダとこの端末で作ったフォルダをまとめる', async () => {
+    store.createFolder('here/');
+    mem.touch('.7sment.json', JSON.stringify({ pinned: [], created: {}, folders: ['there/'] }));
+    await store.flush();
+    expect((JSON.parse(mem.files.get('.7sment.json')!.content) as VaultMeta).folders.sort()).toEqual(['here/', 'there/']);
+  });
+});

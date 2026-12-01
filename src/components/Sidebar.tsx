@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { exportScrapboxFile, importScrapboxFile, newPage, openDailyNote } from '../app/actions';
+import { exportScrapboxFile, importScrapboxFile, moveVaultWithConfirm, newPage, openDailyNote } from '../app/actions';
 import { useNav, wantsNewTab } from '../app/nav';
 import { useStore } from '../app/store';
 import type { View } from '../app/tabs';
 import { titleKey } from '../core/title';
 import { INTERNAL_VAULT_NAME } from '../storage/idb';
+import { FileTree } from './FileTree';
 
 interface Props {
   view: View;
@@ -70,14 +71,18 @@ export function Sidebar({ view, onToggleTheme }: Props) {
           </button>
         </div>
         <input className="search-input" placeholder="絞り込み" value={filter} onChange={(e) => setFilter(e.target.value)} />
-        <ul className="tree scroll">
-          {section === 'files'
-            ? pages.map((p) => {
-                const dir = p.path.includes('/') ? p.path.slice(0, p.path.lastIndexOf('/') + 1) : '';
-                return item(p.title, p.title, dir || undefined);
-              })
-            : tags.map((t) => item(t.title, `#${t.title}`, `${t.count} `))}
-        </ul>
+        {section === 'files' && !q ? (
+          <FileTree currentKey={currentKey} />
+        ) : (
+          <ul className="tree scroll">
+            {section === 'files'
+              ? pages.map((p) => {
+                  const dir = p.path.includes('/') ? p.path.slice(0, p.path.lastIndexOf('/') + 1) : '';
+                  return item(p.title, p.title, dir || undefined);
+                })
+              : tags.map((t) => item(t.title, `#${t.title}`, `${t.count} `))}
+          </ul>
+        )}
       </div>
 
       <div className="sidebar-footer">
@@ -85,6 +90,11 @@ export function Sidebar({ view, onToggleTheme }: Props) {
           {store.storage?.kind === 'fs' ? '📁' : '🗄'} {store.storage?.name}
         </div>
         <div className="footer-buttons">
+          {store.folderSupported && store.storage?.kind === 'idb' && (
+            <button title={`${INTERNAL_VAULT_NAME}のページ・画像を選んだフォルダへ移し、以後はそこに保存します`} onClick={() => void moveVaultWithConfirm()}>
+              保存先をフォルダに変える
+            </button>
+          )}
           {store.folderSupported && <button onClick={() => void store.openFolder()}>フォルダを開く</button>}
           {store.storage?.kind === 'fs' && <button onClick={() => void store.useBrowserVault()}>{INTERNAL_VAULT_NAME}へ</button>}
           <button onClick={importScrapboxFile}>Scrapbox 取込</button>

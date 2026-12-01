@@ -21,7 +21,7 @@ TypeScript + React + CodeMirror 6 で作られたアプリで、サーバーは�
 
 - 初回は「提供元不明のアプリ」のインストールを許可する必要があります。
 - Android 7.0 以降に対応しています。
-- 新しいバージョンは、新しい APK を上から入れれば更新できます。
+- 起動時に新しいリリースを確かめ、新しい版があれば「APK をダウンロードしますか？」と尋ねます。ダウンロードした APK を開くと上書きで更新できます（Android の仕組み上、入れ替えは手で行います）。
 - APK はデバッグ用の鍵で署名しています。署名の違う APK（自分でビルドしたものなど）に入れ替えるときは、一度アンインストールが必要です（フォルダ保管庫のデータはフォルダに残ります。アプリ内保管庫のデータは消えます）。
 
 ## ソースから起動
@@ -73,24 +73,15 @@ npm run installer     # 型チェック・ビルド後に release/7SMent-Setup-<
 - アイコンは `build/icon.ico`（インストーラ・exe 用、16〜256px）と `build/icon.png`（1024px、`npm run app` のウィンドウ用）です。ブラウザ版のタブには `public/favicon.png` を使います。
 - 設定は `electron-builder.yml` にあります。
 
-### リリースの手順
+### リリース（自動）
 
-```sh
-npm version 0.3.0 --no-git-tag-version   # package.json と package-lock.json のバージョンを上げる
-git commit -am "0.3.0"
-git tag -a v0.3.0 -m "7SMent 0.3.0"
-git push origin main v0.3.0
-npm run installer                          # release/7SMent-Setup-0.3.0.exe を作成
-npm run apk                                # android/app/build/outputs/apk/debug/app-debug.apk を作成
-```
+main にプッシュするたび、GitHub Actions（`.github/workflows/release.yml`）が Windows インストーラと Android APK を作り、GitHub のリリースとして公開します。Markdown だけの変更ではリリースしません。
 
-GitHub の Releases でタグ `v0.3.0` のリリースを作り、次のファイルをアップロードします。インストーラのファイル名と APK のバージョンは `package.json` から決まるので、ビルドの前にバージョンを上げてください。
-
-- `release/7SMent-Setup-0.3.0.exe`
-- `release/7SMent-Setup-0.3.0.exe.blockmap` と `release/latest.yml`（自動アップデートが新しいバージョンを見つけるのに使います。上げ忘れると自動アップデートが届きません）
-- `app-debug.apk` を `7SMent-0.3.0.apk` に名前を変えたもの
-
-APK は同じデバッグ用の鍵（`%USERPROFILE%\.android\debug.keystore`）でビルドしないと、上書きで更新できません。
+- バージョンは `package.json` の「メジャー.マイナー」にワークフローの実行番号を付けたものです（`0.5.12` など）。大きく区切りたいときは `package.json` の `version` を `0.6.0` のように手で上げると、次から `0.6.<実行番号>` になります。
+- リリースには `7SMent-Setup-<版>.exe`・`.exe.blockmap`・`latest.yml`（Windows の自動アップデート用）と `7SMent-<版>.apk` が載り、変更点には前のリリースからのコミットの件名が並びます。
+- インストール済みの Windows 版は数時間以内（起動時・6 時間ごと）に自動で更新され、Android 版は次の起動時に知らせが出ます。
+- APK は、この PC のデバッグ用の鍵（`%USERPROFILE%\.android\debug.keystore`）をリポジトリの Secrets（`DEBUG_KEYSTORE`、base64）に登録して署名しています。鍵が変わると上書きで更新できなくなります。
+- ワークフローの実行状況は GitHub の「Actions」タブで見られます。手で実行し直すこともできます（`workflow_dispatch`）。
 
 ### Android 版のビルド
 
@@ -103,7 +94,7 @@ mise exec -- npm run android   # Web 部分だけを android/ に反映（Androi
 ```
 
 - 画面は PC 版と同じ `src/` をそのまま使います。Android 専用の処理は `src/storage/android.ts`（フォルダの読み書き）と `android/app/src/main/java/.../SafVaultPlugin.java`（Storage Access Framework）です。
-- アプリのバージョンは `package.json` の `version` から決まります（`0.3.0` → versionCode `300`）。
+- アプリのバージョンは `package.json` の `version` から決まります（`0.5.12` → versionCode `50012`）。
 - APK はデバッグ用の鍵で署名されます。
 
 ## 保管庫（データの保存先）
@@ -233,6 +224,8 @@ F1 はブラウザのヘルプを開かないように止めています。ヘ�
 
 1 時間に 1 回、保管庫のページを PC 上で動く AI（[Ollama](https://ollama.com/)）に読ませ、書かれていることから発展させた考えを新しいページとして書かせます。初期状態ではオフです。
 
+小さなモデルでも長く書けるよう、まず 5 つの論点で構成を決めさせ、1 節ずつ 1000〜1500 字で書かせてつなげます（全体でおよそ 5000〜7000 字）。`gemma3:4b` と GTX 1660 Ti の PC で 1 回 数分かかります。
+
 1. Ollama をインストールして起動し、モデルを入れる（例: `ollama pull gemma3`）。
 2. コマンドパレット（Ctrl+P）で「AIの考察（1時間ごと）をオンにする」を選ぶ。前回から 1 時間以上たっていればすぐ書き始めます。
 
@@ -275,6 +268,8 @@ build/
   icon.ico / icon.png   アプリのアイコン
 public/
   favicon.png      ブラウザ版のタブのアイコン
+.github/workflows/
+  release.yml      main へのプッシュごとに Windows インストーラと APK を作ってリリース
 electron/
   main.js          デスクトップアプリのメインプロセス（dist/ の配信、外部リンク、終了時の保存、自動アップデート）
 android/           Android アプリ（Capacitor）。app/src/main/java/.../SafVaultPlugin.java がフォルダの読み書き
@@ -285,7 +280,8 @@ src/
     vault.ts       リンク索引（バックリンク、2-hop、タグ、グラフ、検索）
     title.ts       タイトルの正規化とリンク解決用キー
     fuzzy.ts       あいまい検索
-    aiNote.ts      AI の考察ページの組み立て（読ませるページの選択、AI が書いたことの明示）
+    aiNote.ts      AI の考察ページの組み立て（読ませるページの選択、構成と節ごとの指示、AI が書いたことの明示）
+    version.ts     バージョンの比較
     conflict.ts    Syncthing の競合ファイル名の解析・作成
     diff.ts        行単位の差分（競合の比較）
   storage/
@@ -305,6 +301,7 @@ src/
     nav.ts         画面遷移のコンテキスト
     actions.ts     新規ページ・今日のノート・テーマ・Scrapbox 取込 / 書出
     aiWriter.ts    1 時間ごとに Ollama で AI の考察を書く
+    androidUpdate.ts  Android 版で新しい APK を知らせる
     toast.ts       通知
     welcome.ts     初回起動時のガイドページ
   components/      画面（ページ一覧、ページ、サイドバー、右パネル、グラフ、検索、パレット、ヘルプ、同期の競合）

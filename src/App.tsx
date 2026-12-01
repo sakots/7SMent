@@ -2,6 +2,7 @@ import { App as NativeApp } from '@capacitor/app';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { DEFAULT_OLLAMA_URL, aiSettings, listModels, startAiWriter, writeAiNote, writeAiNoteIfDue } from './app/aiWriter';
 import { applyTheme, deletePageWithConfirm, exportScrapboxFile, importScrapboxFile, loadTheme, newPage, openDailyNote, openRandomPage, type Theme } from './app/actions';
+import { checkAndroidUpdate } from './app/androidUpdate';
 import { type Nav, NavContext } from './app/nav';
 import { store, useStore } from './app/store';
 import { currentView, initialTabs, saveTabs, tabsReducer, type View } from './app/tabs';
@@ -151,6 +152,11 @@ export function App() {
   }, []);
 
   useEffect(() => startAiWriter(), []);
+
+  // Windows 版は electron/main.js が自動で更新する。Android 版は新しい APK があれば知らせる
+  useEffect(() => {
+    if (isAndroid) void checkAndroidUpdate().catch(() => {});
+  }, []);
 
   const focusSearch = () => {
     setSearchOpen(true);

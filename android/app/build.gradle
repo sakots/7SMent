@@ -1,6 +1,7 @@
 apply plugin: 'com.android.application'
 
-// バージョンは package.json に合わせる（npm version で上げる）。versionCode は 0.3.0 → 300
+// バージョンは package.json に合わせる（リリースは GitHub Actions が 0.5.12 のように自動で付ける）。
+// versionCode は 0.5.12 → 50012（パッチは 9999 まで）
 def appVersion = new groovy.json.JsonSlurper().parse(file('../../package.json')).version as String
 def (major, minor, patch) = appVersion.tokenize('.-').take(3).collect { it as int }
 
@@ -11,7 +12,7 @@ android {
         applicationId "io.github.tempuraneco.app7sment"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode major * 10000 + minor * 100 + patch
+        versionCode major * 1000000 + minor * 10000 + patch
         versionName appVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {

@@ -39,11 +39,60 @@ export function notesForAi(pages: Iterable<Page>, maxChars: number): NotesForAi 
 
 export const AI_SYSTEM_PROMPT = `あなたはユーザーのノート（Obsidian / Scrapbox 風の保管庫）を読む思考パートナーです。
 ノートは 1 ページずつ <page title="ページ名"> で囲んであります。
-ノート全体を読み、書かれていることから発展させた新しい考えを日本語で書いてください。
+ノート全体を読み、書かれていることから発展させた新しい考えを日本語で書きます。
 - 要約ではなく、ノート同士のつながり、そこから導ける仮説、新しい問い、次に試せることを書く
 - 根拠にしたノートは [[ページ名]] の形で示す（渡されたページ名だけを使う）
-- Markdown で書き、見出しは ## から始める。800〜1500 字程度
 - 「以下は〜です」のような前置きやあいさつは書かない`;
+
+/**
+ * 長い考察は、小さなモデルでも 1 回では書ききれないので、構成を決めてから 1 節ずつ書かせる。
+ * 節の数 × 節の長さで、全体はおよそ 5000〜7000 字になる。
+ */
+export const AI_SECTION_COUNT = 5;
+
+export const AI_OUTLINE_PROMPT = `これから全体で 5000〜7000 字の長い考察を書きます。まず構成を決めてください。
+ノートから発展させる論点を ${AI_SECTION_COUNT} つ選び、次の形の JSON だけを返してください。
+{"sections":[{"heading":"節の見出し","point":"この節で掘り下げること（1〜2 文）"}]}`;
+
+export interface AiSection {
+  heading: string;
+  point: string;
+}
+
+/** 構成の JSON を読む。見出しのない節は捨て、多すぎる節は切る */
+export function parseOutline(json: string): AiSection[] {
+  let data: unknown;
+  try {
+    data = JSON.parse(json);
+  } catch {
+    return [];
+  }
+  const list = (data as { sections?: unknown } | null)?.sections;
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((s) => ({ heading: String(s?.heading ?? '').replace(/^#+\s*/, '').trim(), point: String(s?.point ?? '').trim() }))
+    .filter((s) => s.heading)
+    .slice(0, AI_SECTION_COUNT);
+}
+
+export function sectionPrompt(sections: AiSection[], index: number): string {
+  const outline = sections.map((s, i) => `${i + 1}. ${s.heading} — ${s.point}`).join('\n');
+  const s = sections[index];
+  return `構成:
+${outline}
+
+いま書くのは第 ${index + 1} 節「${s.heading}」です（${s.point}）。
+この節の本文だけを 1000〜1500 字で、複数の段落に分けて書いてください。見出しは書かないでください。ほかの節で扱う内容には踏み込まないでください。`;
+}
+
+/** 節の本文: 思考部分と、モデルが付けてしまった先頭の見出しを取り除く */
+export function cleanSection(text: string): string {
+  return stripThinking(text).replace(/^(#+[^\n]*\n+)+/, '').trim();
+}
+
+export function joinSections(sections: AiSection[], bodies: string[]): string {
+  return sections.map((s, i) => `## ${s.heading}\n\n${bodies[i]}`).join('\n\n');
+}
 
 /** 推論の過程を出すモデル（<think>…</think>）の思考部分を取り除く */
 export function stripThinking(text: string): string {

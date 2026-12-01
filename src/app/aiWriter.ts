@@ -1,5 +1,17 @@
 // 1 時間に 1 回、保管庫のページを Ollama（ローカルの AI）に読ませ、発展させた考えを AI が書いたページとして保存する
-import { AI_SYSTEM_PROMPT, aiPageContent, aiPageTitle, notesForAi, stripThinking } from '../core/aiNote';
+import {
+  AI_OUTLINE_PROMPT,
+  AI_SECTION_COUNT,
+  AI_SYSTEM_PROMPT,
+  aiPageContent,
+  aiPageTitle,
+  cleanSection,
+  joinSections,
+  notesForAi,
+  parseOutline,
+  sectionPrompt,
+  stripThinking,
+} from '../core/aiNote';
 import { store } from './store';
 import { toast } from './toast';
 
@@ -63,18 +75,31 @@ export async function writeAiNote(): Promise<string | null> {
       aiSettings.setModel(model);
     }
     const at = new Date();
-    toast(`AI（${model}）が考察を書いています…`);
-    const res = await ollama<{ message?: { content?: string } }>('/api/chat', {
-      model,
-      stream: false,
-      options: { num_ctx: NUM_CTX },
-      messages: [
-        { role: 'system', content: AI_SYSTEM_PROMPT },
-        { role: 'user', content: notes.text },
-      ],
-    });
-    const body = stripThinking(res.message?.content ?? '');
-    if (!body) throw new Error('AI の返事が空でした');
+    toast(`AI（${model}）が考察を書いています…（構成を決めてから ${AI_SECTION_COUNT} 節を順に書くので数分かかります）`);
+    // ノートを同じ位置に置き、2 回目以降は Ollama が読み込み済みの部分を使い回せるようにする
+    const ask = async (instruction: string, format?: 'json') => {
+      const res = await ollama<{ message?: { content?: string } }>('/api/chat', {
+        model,
+        stream: false,
+        format,
+        options: { num_ctx: NUM_CTX },
+        messages: [
+          { role: 'system', content: AI_SYSTEM_PROMPT },
+          { role: 'user', content: notes.text },
+          { role: 'user', content: instruction },
+        ],
+      });
+      return res.message?.content ?? '';
+    };
+    const sections = parseOutline(stripThinking(await ask(AI_OUTLINE_PROMPT, 'json')));
+    if (sections.length === 0) throw new Error('AI が考察の構成を作れませんでした');
+    const bodies: string[] = [];
+    for (let i = 0; i < sections.length; i++) {
+      const body = cleanSection(await ask(sectionPrompt(sections, i)));
+      if (!body) throw new Error(`第 ${i + 1} 節の返事が空でした`);
+      bodies.push(body);
+    }
+    const body = joinSections(sections, bodies);
     const title = store.addPage(aiPageTitle(at), aiPageContent(body, model, at, notes));
     toast(`AI が「${title}」を書きました`);
     return title;

@@ -62,8 +62,8 @@ jobs:
           distribution: temurin
           java-version: 21
       - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"'
-      # 前のバージョンの上から入れられるよう、いつもと同じデバッグ用の鍵で署名する
-      - run: mkdir -p ~/.android && echo "$DEBUG_KEYSTORE" | base64 -d > ~/.android/debug.keystore
+      # 前のバージョンの上から入れられるよう、いつもと同じデバッグ用の鍵（Secrets の DEBUG_KEYSTORE）で署名する
+      - run: echo "$DEBUG_KEYSTORE" | base64 -d > "$RUNNER_TEMP/debug.keystore" && test -s "$RUNNER_TEMP/debug.keystore"
         env:
           DEBUG_KEYSTORE: ${{ secrets.DEBUG_KEYSTORE }}
       - run: npm ci
@@ -71,6 +71,14 @@ jobs:
       - run: npm run android
       - run: chmod +x gradlew && ./gradlew assembleDebug
         working-directory: android
+        env:
+          DEBUG_KEYSTORE_FILE: ${{ runner.temp }}/debug.keystore
+      # 鍵が違うと Android で上書き更新できないので、いつもの鍵の証明書かを確かめる
+      - run: |
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs android/app/build/outputs/apk/debug/app-debug.apk | tee certs.txt
+          grep -q "SHA-256 digest: $EXPECTED_CERT" certs.txt
+        env:
+          EXPECTED_CERT: 40784880d6f785890d49e8de6d8d87f85390c53262b63f36d5afc3fbfa6b3c49
       - run: mv android/app/build/outputs/apk/debug/app-debug.apk "7SMent-${{ needs.version.outputs.version }}.apk"
       - uses: actions/upload-artifact@v4
         with:

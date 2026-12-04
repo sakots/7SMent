@@ -85,7 +85,7 @@ npm run installer     # 型チェック・ビルド後に release/7SMent-Setup-<
 
 ### リリース（自動）
 
-main にプッシュするたび、GitHub Actions（`.github/workflows/release.yml`）が Windows インストーラと Android APK を作り、GitHub のリリースとして公開します。Markdown だけの変更ではリリースしません。
+main に変更が入るたび（作業用のブランチのプルリクエストをマージしたときなど）、GitHub Actions（`.github/workflows/release.yml`）が Windows インストーラと Android APK を作り、GitHub のリリースとして公開します。Markdown だけの変更ではリリースしません。
 
 - バージョンは `package.json` の「メジャー.マイナー」にワークフローの実行番号を付けたものです（`0.5.12` など）。大きく区切りたいときは `package.json` の `version` を `0.6.0` のように手で上げると、次から `0.6.<実行番号>` になります。
 - リリースには `7SMent-Setup-<版>.exe`・`.exe.blockmap`・`latest.yml`（Windows の自動アップデート用）と `7SMent-<版>.apk` が載り、変更点には前のリリースからのコミットの件名が並びます。
@@ -301,7 +301,7 @@ build/
 public/
   favicon.png      ブラウザ版のタブのアイコン
 .github/workflows/
-  release.yml      main へのプッシュごとに Windows インストーラと APK を作ってリリース
+  release.yml      main に変更が入るたびに Windows インストーラと APK を作ってリリース
 electron/
   main.js          デスクトップアプリのメインプロセス（dist/ の配信、外部リンク、終了時の保存、自動アップデート）
 android/           Android アプリ（Capacitor）。app/src/main/java/.../SafVaultPlugin.java がフォルダの読み書き

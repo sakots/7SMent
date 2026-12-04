@@ -10,7 +10,7 @@ import { toast, toastStore } from './app/toast';
 import { GraphView } from './components/GraphView';
 import { HomeView } from './components/HomeView';
 import { HelpModal } from './components/HelpModal';
-import { PageView, RENAME_EVENT } from './components/PageView';
+import { MOVE_PAGE_EVENT, PageView, RENAME_EVENT } from './components/PageView';
 import { Picker, type PickerItem } from './components/Picker';
 import { RightPanel } from './components/RightPanel';
 import { SearchView } from './components/SearchView';
@@ -153,6 +153,13 @@ export function App() {
   }, []);
 
   useEffect(() => startAiWriter(), []);
+
+  // ページの 📂 ボタン: 移動先のフォルダを選ぶ画面を開く
+  useEffect(() => {
+    const open = () => setModal('moveTo');
+    window.addEventListener(MOVE_PAGE_EVENT, open);
+    return () => window.removeEventListener(MOVE_PAGE_EVENT, open);
+  }, []);
 
   // Windows 版は electron/main.js が自動で更新する。Android 版は新しい APK があれば知らせる
   useEffect(() => {

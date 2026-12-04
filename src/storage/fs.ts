@@ -91,6 +91,11 @@ export class FsStorage implements VaultStorage {
     }
   }
 
+  async removeEmptyFolder(path: string): Promise<void> {
+    // removeEntry は recursive を付けなければ、空でないフォルダでは失敗する
+    await this.remove(path);
+  }
+
   async readMeta(): Promise<VaultMeta | null> {
     try {
       return parseMeta(await (await this.readFile(META_FILE))?.text());

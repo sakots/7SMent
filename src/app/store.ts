@@ -666,7 +666,7 @@ class VaultStore {
     }
     this.saveMetaSoon();
     // フォルダ保管庫では空になった元のフォルダも消す
-    if (storage.kind === 'fs') await this.removeEmptyDirs(storage, [from, ...moved]);
+    await this.removeEmptyDirs(storage, [from, ...moved]);
     this.emit();
     return null;
   }
@@ -685,7 +685,7 @@ class VaultStore {
       this.metaChanges.folderRemove.add(f);
     }
     this.saveMetaSoon();
-    if (storage.kind === 'fs') await this.removeEmptyDirs(storage, [dir, ...removed]);
+    await this.removeEmptyDirs(storage, [dir, ...removed]);
     this.emit();
     return null;
   }
@@ -694,7 +694,7 @@ class VaultStore {
   private async removeEmptyDirs(storage: VaultStorage, dirs: string[]): Promise<void> {
     for (const d of [...new Set(dirs)].sort((a, b) => b.length - a.length)) {
       try {
-        await storage.remove(d.slice(0, -1));
+        await storage.removeEmptyFolder?.(d.slice(0, -1));
       } catch {
         // 中に .obsidian などのファイルが残っている
       }

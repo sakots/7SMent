@@ -131,7 +131,8 @@ export function FileTree({ currentKey }: { currentKey: string }) {
       {(subdirs.get(dir) ?? []).map((sub) => {
         const open = !collapsed.has(sub);
         return (
-          <li key={sub}>
+          // フォルダの行だけでなく、開いている中身（ページの行）の上に落としてもそのフォルダへ移す
+          <li key={sub} {...dropProps(sub)}>
             {editing?.kind === 'rename' && editing.dir === sub ? (
               <div style={indent(depth)}>
                 <NameInput
@@ -153,7 +154,6 @@ export function FileTree({ currentKey }: { currentKey: string }) {
                   setOpen(sub, !open);
                 }}
                 onDoubleClick={() => setEditing({ kind: 'rename', dir: sub })}
-                {...dropProps(sub)}
               >
                 <span className="tree-caret">{open ? '▾' : '▸'}</span>
                 <span className="tree-folder-name">{folderName(sub)}</span>

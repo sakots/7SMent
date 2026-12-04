@@ -13,6 +13,8 @@ const dateFormat = new Intl.DateTimeFormat('ja-JP', { dateStyle: 'medium', timeS
 
 /** F2: 開いているページの名前の欄にカーソルを移し、全選択する */
 export const RENAME_EVENT = '7sment:rename-page';
+/** 開いているページをフォルダへ移す（App が移動先を選ぶ画面を開く） */
+export const MOVE_PAGE_EVENT = '7sment:move-page';
 
 export function PageView({ title }: { title: string }) {
   const store = useStore();
@@ -52,7 +54,12 @@ export function PageView({ title }: { title: string }) {
     titles: () => store.titles(),
   };
 
+  /** 名前の変更中（終わるまで、もう一度決定したり入力したりさせない） */
+  const [renaming, setRenaming] = useState(false);
+  const renamingNow = useRef(false);
+
   const commitTitle = async () => {
+    if (renamingNow.current) return;
     const next = sanitizeTitle(draft);
     if (!next || next === displayTitle) {
       setDraft(displayTitle);
@@ -63,7 +70,11 @@ export function PageView({ title }: { title: string }) {
       nav.openPage(next);
       return;
     }
+    renamingNow.current = true;
+    setRenaming(true);
     const err = await store.renamePage(page.title, next);
+    renamingNow.current = false;
+    setRenaming(false);
     if (err) {
       toast(err, true);
       setDraft(displayTitle);
@@ -81,6 +92,7 @@ export function PageView({ title }: { title: string }) {
           ref={titleInput}
           className="page-title"
           value={draft}
+          readOnly={renaming}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={() => void commitTitle()}
           onKeyDown={(e) => {
@@ -97,6 +109,9 @@ export function PageView({ title }: { title: string }) {
             <>
               <button className={`icon-button${pinned ? ' on' : ''}`} title={pinned ? 'ピン留めを外す' : 'ピン留め'} onClick={() => store.togglePin(page.title)}>
                 📌
+              </button>
+              <button className="icon-button" title="フォルダへ移動" onClick={() => window.dispatchEvent(new Event(MOVE_PAGE_EVENT))}>
+                📂
               </button>
               <button className="icon-button" title="削除" onClick={() => void deletePageWithConfirm(nav, page.title)}>
                 🗑

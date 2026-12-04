@@ -44,4 +44,6 @@ export interface VaultStorage {
   readMeta(): Promise<VaultMeta | null>;
   writeMeta(meta: VaultMeta): Promise<void>;
   readAsset(path: string): Promise<Blob | null>;
+  /** 空のフォルダを消す（中に何かあれば消さずに失敗する）。中身ごと消してしまう保管庫（Android）には無い */
+  removeEmptyFolder?(path: string): Promise<void>;
 }

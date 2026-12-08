@@ -17,6 +17,8 @@ export interface VaultMeta {
   created: Record<string, number>;
   /** アプリで作ったフォルダ（`a/b/` の形）。ページが入っていないフォルダも残すため保管庫側で持つ */
   folders: string[];
+  /** 親フォルダ（直下は ''）ごとの、フォルダの表示順 */
+  folderOrder: Record<string, string[]>;
 }
 
 export interface VaultListing<F> {

@@ -366,6 +366,34 @@ a {
   text-overflow: ellipsis;
 }
 
+.tree-placement {
+  display: grid;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.tree-placement label {
+  display: grid;
+}
+
+.tree-placement strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-placement select {
+  width: 100%;
+}
+
+.tree-placement-buttons {
+  display: flex;
+  gap: 4px;
+}
+
 .tree-folder {
   display: flex;
   align-items: center;
@@ -386,9 +414,18 @@ a {
 }
 
 .tree-folder.drop,
+.tree-toolbar .drop,
 .tree.drop {
   outline: 1px dashed var(--accent);
   outline-offset: -1px;
+}
+
+.tree-folder.drop-before {
+  box-shadow: inset 0 2px var(--accent);
+}
+
+.tree-folder.drop-after {
+  box-shadow: inset 0 -2px var(--accent);
 }
 
 .tree-caret {

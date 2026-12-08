@@ -11,6 +11,7 @@ class MemStorage implements VaultStorage {
   readonly kind = 'fs' as const;
   readonly name = 'mem';
   files = new Map<string, { content: string; updated: number }>();
+  assets = new Map<string, Blob>();
   clock = 1000;
   touch(path: string, content: string) {
     this.files.set(path, { content, updated: ++this.clock });
@@ -21,7 +22,7 @@ class MemStorage implements VaultStorage {
   }
   async list(): Promise<VaultListing<FileStat>> {
     const files = [...this.files].filter(([p]) => p.endsWith('.md')).map(([path, f]) => ({ path, updated: f.updated }));
-    return { files, assets: [], metaUpdated: this.files.get('.7sment.json')?.updated };
+    return { files, assets: [...this.assets.keys()], metaUpdated: this.files.get('.7sment.json')?.updated };
   }
   async read(paths: string[]) {
     return paths.map((p) => this.files.get(p)?.content ?? null);
@@ -29,8 +30,12 @@ class MemStorage implements VaultStorage {
   async write(path: string, content: string) {
     this.touch(path, content);
   }
-  async writeAsset() {}
-  async removeAsset() {}
+  async writeAsset(path: string, blob: Blob) {
+    this.assets.set(path, blob);
+  }
+  async removeAsset(path: string) {
+    this.assets.delete(path);
+  }
   async remove(path: string) {
     this.files.delete(path);
   }
@@ -40,8 +45,8 @@ class MemStorage implements VaultStorage {
   async writeMeta(meta: VaultMeta) {
     this.touch('.7sment.json', JSON.stringify(meta));
   }
-  async readAsset() {
-    return null;
+  async readAsset(path: string) {
+    return this.assets.get(path) ?? null;
   }
 }
 
@@ -171,6 +176,69 @@ describe('folders', () => {
     expect([...mem.files.keys()].filter((p) => p.endsWith('.md')).sort()).toEqual(['new/A.md', 'new/inner/B.md']);
     expect(store.folders()).toEqual(['new/', 'new/inner/']);
     expect(await store.renameFolder('new/', 'new/inner/x/')).toMatch(/自分の中/);
+  });
+
+  it('並べ替えはページのパスを変えず、改名して開き直しても維持される', async () => {
+    mem.touch('alpha/A.md', 'one\ntwo');
+    mem.files.delete('A.md');
+    await internals.load(mem);
+    store.createFolder('beta/');
+    store.createFolder('gamma/');
+
+    expect(await store.moveFolder('gamma/', '', 'alpha/')).toBeNull();
+    expect(await store.renameFolder('gamma/', 'zeta/')).toBeNull();
+    await store.flush();
+    await internals.load(mem);
+
+    expect(store.folderChildren().get('')).toEqual(['zeta/', 'alpha/', 'beta/']);
+    expect(store.page('A')!.path).toBe('alpha/A.md');
+    expect(mem.files.get('alpha/A.md')?.content).toBe('one\ntwo');
+  });
+
+  it('親を変えると子フォルダの並び・ページ・画像ごと指定位置へ移る', async () => {
+    store.createFolder('source/a/');
+    store.createFolder('source/z/');
+    store.createFolder('dest/a/');
+    store.createFolder('dest/z/');
+    await store.movePage('A', 'source/z/');
+    mem.assets.set('source/z/photo.png', new Blob(['photo']));
+    await store.flush();
+    await internals.load(mem);
+
+    expect(await store.moveFolder('source/z/', 'source/', 'source/a/')).toBeNull();
+    expect(await store.moveFolder('source/', 'source/z/')).toMatch(/自分の中/);
+    expect(await store.moveFolder('source/', 'dest/', 'dest/z/')).toBeNull();
+    await store.flush();
+    await internals.load(mem);
+
+    expect(store.folderChildren().get('dest/')).toEqual(['dest/a/', 'dest/source/', 'dest/z/']);
+    expect(store.folderChildren().get('dest/source/')).toEqual(['dest/source/z/', 'dest/source/a/']);
+    expect(store.page('A')!.path).toBe('dest/source/z/A.md');
+    expect(mem.files.has('source/z/A.md')).toBe(false);
+    expect(await mem.assets.get('dest/source/z/photo.png')?.text()).toBe('photo');
+    expect(mem.assets.has('source/z/photo.png')).toBe(false);
+
+    store.createFolder('source/');
+    expect(await store.moveFolder('dest/source/', '')).toMatch(/既にあります/);
+    expect(store.page('A')!.path).toBe('dest/source/z/A.md');
+    await store.flush();
+  });
+
+  it('同期で別階層の並べ替えを受け取っても、保存前の並べ替えが残る', async () => {
+    store.createFolder('a/x/');
+    store.createFolder('a/y/');
+    store.createFolder('b/');
+    await store.flush();
+
+    expect(await store.moveFolder('a/y/', 'a/', 'a/x/')).toBeNull();
+    const disk = (await mem.readMeta())!;
+    await mem.writeMeta({ ...disk, folderOrder: { '': ['b/', 'a/'] } });
+    await store.refreshFromDisk();
+    await store.flush();
+    await internals.load(mem);
+
+    expect(store.folderChildren().get('')).toEqual(['b/', 'a/']);
+    expect(store.folderChildren().get('a/')).toEqual(['a/y/', 'a/x/']);
   });
 
   it('中身のあるフォルダは削除できず、空なら削除できる', async () => {

@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { type ConflictName, conflictPathFor, parseConflictPath } from '../core/conflict';
 import { extractImages, isImagePath, renameInContent } from '../core/parser';
-import { ancestors, isInside } from '../core/folders';
+import { ancestors, folderName, isInside, parentFolder } from '../core/folders';
 import { dirOf, sanitizeTitle, titleFromPath, titleKey } from '../core/title';
 import { VaultIndex, type Page } from '../core/vault';
 import { isAndroid } from '../platform';
@@ -52,11 +52,12 @@ interface MetaChanges {
   createdRemove: Set<string>;
   folderAdd: Set<string>;
   folderRemove: Set<string>;
+  folderOrder: Set<string>;
 }
 
-const noMetaChanges = (): MetaChanges => ({ pinAdd: new Set(), pinRemove: new Set(), createdRemove: new Set(), folderAdd: new Set(), folderRemove: new Set() });
+const noMetaChanges = (): MetaChanges => ({ pinAdd: new Set(), pinRemove: new Set(), createdRemove: new Set(), folderAdd: new Set(), folderRemove: new Set(), folderOrder: new Set() });
 
-const emptyMeta = (): VaultMeta => ({ pinned: [], created: {}, folders: [] });
+const emptyMeta = (): VaultMeta => ({ pinned: [], created: {}, folders: [], folderOrder: {} });
 
 const normalizeNewlines = (s: string): string => s.replace(/\r\n?/g, '\n');
 
@@ -247,6 +248,7 @@ class VaultStore {
         pinned: [...new Set([...disk.pinned, ...this.meta.pinned])],
         created: { ...this.meta.created, ...disk.created },
         folders: [...new Set([...disk.folders, ...this.meta.folders])],
+        folderOrder: { ...this.meta.folderOrder, ...disk.folderOrder },
       });
       await this.load(target);
       const note = skipped ? `（${skipped} ページは同じ名前のファイルがフォルダにあったので移していません。${INTERNAL_VAULT_NAME}に残っています）` : '';
@@ -575,6 +577,68 @@ class VaultStore {
     return [...set].sort((a, b) => a.localeCompare(b, 'ja'));
   }
 
+  /** ツリーの表示順。明示的な並びに含まれないフォルダはその後ろに名前順で並ぶ */
+  folderChildren(): Map<string, string[]> {
+    const children = new Map<string, string[]>();
+    for (const folder of this.folders()) {
+      const parent = parentFolder(folder);
+      const siblings = children.get(parent);
+      if (siblings) siblings.push(folder);
+      else children.set(parent, [folder]);
+    }
+    for (const [parent, order] of Object.entries(this.meta.folderOrder)) {
+      const siblings = children.get(parent);
+      if (!siblings) continue;
+      const rank = new Map(order.map((folder, i) => [folder, i]));
+      siblings.sort((a, b) => (rank.get(a) ?? order.length) - (rank.get(b) ?? order.length));
+    }
+    return children;
+  }
+
+  private setFolderOrder(parent: string, order: string[]): void {
+    if (order.length) this.meta.folderOrder[parent] = order;
+    else delete this.meta.folderOrder[parent];
+    this.metaChanges.folderOrder.add(parent);
+  }
+
+  /** 改名・移動・削除に合わせて、元のパスを参照していた並び順も更新する */
+  private remapFolderOrder(from: string, to?: string): void {
+    const parent = parentFolder(from);
+    const siblings = this.meta.folderOrder[parent];
+    if (siblings?.includes(from)) {
+      this.setFolderOrder(parent, siblings.flatMap((f) => f !== from ? [f] : to && parentFolder(to) === parent ? [to] : []));
+    }
+    for (const [key, order] of Object.entries(this.meta.folderOrder)) {
+      if (!isInside(key, from)) continue;
+      this.setFolderOrder(key, []);
+      if (to) this.setFolderOrder(to + key.slice(from.length), order.map((f) => to + f.slice(from.length)));
+    }
+  }
+
+  /** フォルダを親の中の指定位置へ移す。before が null なら末尾 */
+  async moveFolder(from: string, parent: string, before: string | null = null): Promise<string | null> {
+    if (!this.storage) return '保管庫が開いていません';
+    if (!from || isInside(parent, from)) return 'フォルダを自分の中には移せません';
+    const children = this.folderChildren();
+    if (!children.get(parentFolder(from))?.includes(from)) return '移動するフォルダが見つかりません';
+    if (parent && !children.get(parentFolder(parent))?.includes(parent)) return '移動先のフォルダが見つかりません';
+    const to = `${parent}${folderName(from)}/`;
+    const siblings = children.get(parent) ?? [];
+    const order = siblings.filter((f) => f !== from);
+    const at = before === null ? order.length : order.indexOf(before);
+    if (at === -1) return '並べ替え先のフォルダが見つかりません';
+    order.splice(at, 0, to);
+    if (to === from && order.every((f, i) => f === siblings[i])) return null;
+    if (to !== from) {
+      const err = await this.relocateFolder(from, to);
+      if (err) return err;
+    }
+    this.setFolderOrder(parent, order);
+    this.saveMetaSoon();
+    this.emit();
+    return null;
+  }
+
   private folderExists(dir: string): boolean {
     return this.folders().some((f) => f.toLowerCase() === dir.toLowerCase());
   }
@@ -631,16 +695,34 @@ class VaultStore {
 
   /** フォルダの名前を変える（中のページ・画像・下のフォルダも移す）。to は新しいパス */
   async renameFolder(from: string, to: string): Promise<string | null> {
+    if (from === to) return null;
+    const err = await this.relocateFolder(from, to);
+    if (err) return err;
+    this.saveMetaSoon();
+    this.emit();
+    return null;
+  }
+
+  private async relocateFolder(from: string, to: string): Promise<string | null> {
     const storage = this.storage;
     if (!storage) return '保管庫が開いていません';
-    if (from === to) return null;
     if (isInside(to, from)) return 'フォルダを自分の中には移せません';
-    if (this.folderExists(to) && to.toLowerCase() !== from.toLowerCase()) return `フォルダ「${to.slice(0, -1)}」は既にあります`;
+    const assets = new Set(this.assets.values());
+    if (this.folderExists(to) || [...assets].some((path) => isInside(path, to))) {
+      return `フォルダ「${to.slice(0, -1)}」は既にあります`;
+    }
     const swap = (path: string) => to + path.slice(from.length);
     const pages = [...this.index.pages.values()].filter((p) => isInside(p.path, from));
+    const oldDirs = new Set([from]);
+    const rememberDirs = (path: string) => {
+      for (const dir of ancestors(dirOf(path))) if (isInside(dir, from)) oldDirs.add(dir);
+    };
     try {
-      for (const p of pages) await this.relocate(p, swap(p.path));
-      for (const path of new Set(this.assets.values())) {
+      for (const p of pages) {
+        await this.relocate(p, swap(p.path));
+        rememberDirs(p.path);
+      }
+      for (const path of assets) {
         if (!isInside(path, from)) continue;
         const blob = await storage.readAsset(path);
         if (!blob) continue;
@@ -648,6 +730,7 @@ class VaultStore {
         await storage.removeAsset(path);
         this.forgetAsset(path);
         this.registerAsset(swap(path));
+        rememberDirs(path);
       }
     } catch (e) {
       this.emit();
@@ -664,10 +747,9 @@ class VaultStore {
       this.metaChanges.folderRemove.delete(f);
       this.metaChanges.folderAdd.add(f);
     }
-    this.saveMetaSoon();
-    // フォルダ保管庫では空になった元のフォルダも消す
-    await this.removeEmptyDirs(storage, [from, ...moved]);
-    this.emit();
+    this.remapFolderOrder(from, to);
+    // フォルダ保管庫では、空になった元のフォルダも消す
+    await this.removeEmptyDirs(storage, [...oldDirs, ...moved]);
     return null;
   }
 
@@ -684,6 +766,7 @@ class VaultStore {
       this.metaChanges.folderAdd.delete(f);
       this.metaChanges.folderRemove.add(f);
     }
+    this.remapFolderOrder(dir);
     this.saveMetaSoon();
     await this.removeEmptyDirs(storage, [dir, ...removed]);
     this.emit();
@@ -806,14 +889,19 @@ class VaultStore {
   /** フォルダ上の設定に、この端末でのまだ書いていない変更を重ねる */
   private mergeMeta(disk: VaultMeta | null): void {
     if (!disk) return;
-    const { pinAdd, pinRemove, createdRemove, folderAdd, folderRemove } = this.metaChanges;
+    const { pinAdd, pinRemove, createdRemove, folderAdd, folderRemove, folderOrder: orderChanges } = this.metaChanges;
     const pinned = disk.pinned.filter((k) => !pinRemove.has(k));
     for (const k of pinAdd) if (!pinned.includes(k)) pinned.push(k);
     const created = { ...disk.created, ...this.meta.created };
     for (const k of createdRemove) delete created[k];
     const folders = disk.folders.filter((f) => !folderRemove.has(f));
     for (const f of folderAdd) if (!folders.includes(f)) folders.push(f);
-    this.meta = { pinned, created, folders };
+    const folderOrder = { ...disk.folderOrder };
+    for (const parent of orderChanges) {
+      if (this.meta.folderOrder[parent]) folderOrder[parent] = this.meta.folderOrder[parent];
+      else delete folderOrder[parent];
+    }
+    this.meta = { pinned, created, folders, folderOrder };
     for (const [key, p] of this.index.pages) {
       const c = created[key];
       if (c !== undefined && c !== p.created) this.index.pages.set(key, { ...p, created: c });

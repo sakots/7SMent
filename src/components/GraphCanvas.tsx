@@ -1,16 +1,13 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { DEFAULT_GRAPH_FORCES, stepGraphLayout, type GraphForces, type LayoutNode } from '../core/graphLayout';
 import { titleKey } from '../core/title';
 import type { GraphData } from '../core/vault';
 
-interface SimNode {
+interface SimNode extends LayoutNode {
   id: string;
   title: string;
   exists: boolean;
   degree: number;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
 }
 
 interface Props {
@@ -22,11 +19,26 @@ interface Props {
   onOpen(title: string, newTab: boolean): void;
 }
 
-const LINK_LENGTH = 60;
-const REPULSION = 1800;
-const SPRING = 0.04;
-const GRAVITY = 0.012;
-const DECAY = 0.6;
+const FORCE_CONTROLS = [
+  { key: 'linkDistance', label: 'リンクの距離', min: 15, max: 220, unit: '' },
+  { key: 'repulsion', label: '反発力', min: 0, max: 300, unit: '%' },
+  { key: 'linkForce', label: 'リンクの引力', min: 0, max: 300, unit: '%' },
+  { key: 'centering', label: '中心への引力', min: 0, max: 300, unit: '%' },
+] as const;
+
+function readForces(storageKey: string): GraphForces {
+  const defaults = { ...DEFAULT_GRAPH_FORCES };
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null') as Partial<GraphForces> | null;
+    for (const { key, min, max } of FORCE_CONTROLS) {
+      const value = saved?.[key];
+      if (typeof value === 'number' && value >= min && value <= max) defaults[key] = value;
+    }
+  } catch {
+    // 壊れた設定は初期値で開く
+  }
+  return defaults;
+}
 
 function radius(n: SimNode): number {
   return 3.5 + Math.sqrt(n.degree) * 1.6;
@@ -34,11 +46,14 @@ function radius(n: SimNode): number {
 
 /** Obsidian 風のフォースレイアウトグラフ（Canvas 描画・パン/ズーム/ドラッグ対応） */
 export function GraphCanvas({ data, current, filter, compact, onOpen }: Props) {
+  const id = useId();
+  const storageKey = compact ? '7sment.graph.localForces' : '7sment.graph.forces';
+  const [forces, setForces] = useState(() => readForces(storageKey));
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const positions = useRef(new Map<string, SimNode>());
-  const propsRef = useRef({ current, filter, onOpen, compact });
-  propsRef.current = { current, filter, onOpen, compact };
-  const kick = useRef<() => void>(() => {});
+  const propsRef = useRef({ current, filter, onOpen, compact, forces });
+  propsRef.current = { current, filter, onOpen, compact, forces };
+  const kick = useRef<(reheat?: number) => void>(() => {});
 
   useEffect(() => {
     const canvas = canvasRef.current!;
@@ -68,50 +83,8 @@ export function GraphCanvas({ data, current, filter, compact, onOpen }: Props) {
     let height = 0;
 
     const tick = () => {
-      for (let i = 0; i < nodes.length; i++) {
-        const a = nodes[i];
-        for (let j = i + 1; j < nodes.length; j++) {
-          const b = nodes[j];
-          let dx = a.x - b.x;
-          let dy = a.y - b.y;
-          let d2 = dx * dx + dy * dy;
-          if (d2 < 0.01) {
-            dx = Math.random() - 0.5;
-            dy = Math.random() - 0.5;
-            d2 = 0.5;
-          }
-          if (d2 > 250000) continue;
-          const f = (REPULSION / d2) * alpha;
-          const d = Math.sqrt(d2);
-          a.vx += (dx / d) * f;
-          a.vy += (dy / d) * f;
-          b.vx -= (dx / d) * f;
-          b.vy -= (dy / d) * f;
-        }
-      }
-      for (const [a, b] of links) {
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const d = Math.sqrt(dx * dx + dy * dy) || 1;
-        const f = (d - LINK_LENGTH) * SPRING * alpha;
-        a.vx += (dx / d) * f;
-        a.vy += (dy / d) * f;
-        b.vx -= (dx / d) * f;
-        b.vy -= (dy / d) * f;
-      }
-      for (const n of nodes) {
-        n.vx -= n.x * GRAVITY * alpha;
-        n.vy -= n.y * GRAVITY * alpha;
-        if (drag?.node === n) {
-          n.vx = n.vy = 0;
-          continue;
-        }
-        n.vx *= DECAY;
-        n.vy *= DECAY;
-        n.x += n.vx;
-        n.y += n.vy;
-      }
-      alpha = Math.max(alpha * 0.985, 0);
+      stepGraphLayout(nodes, links, propsRef.current.forces, alpha, drag?.node);
+      alpha *= 0.985;
     };
 
     const toScreen = (n: SimNode) => [(n.x * view.k + view.x + width / 2), (n.y * view.k + view.y + height / 2)] as const;
@@ -176,7 +149,7 @@ export function GraphCanvas({ data, current, filter, compact, onOpen }: Props) {
       alpha = Math.max(alpha, reheat);
       if (!frame) frame = requestAnimationFrame(loop);
     };
-    kick.current = () => start();
+    kick.current = start;
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
@@ -310,5 +283,38 @@ export function GraphCanvas({ data, current, filter, compact, onOpen }: Props) {
   // 強調表示の変更は再描画だけ
   useEffect(() => kick.current(), [current, filter]);
 
-  return <canvas ref={canvasRef} className="graph-canvas" />;
+  // カメラと現在の座標は保ったまま、止まったシミュレーションを再開する
+  useEffect(() => {
+    localStorage.setItem(storageKey, JSON.stringify(forces));
+    kick.current(1);
+  }, [forces, storageKey]);
+
+  return (
+    <div className="graph-stage">
+      <canvas ref={canvasRef} className="graph-canvas" />
+      <details className="graph-settings">
+        <summary>配置設定</summary>
+        <div className="graph-forces">
+          {FORCE_CONTROLS.map(({ key, label, min, max, unit }) => {
+            const inputId = `${id}-${key}`;
+            return (
+              <div className="graph-force" key={key}>
+                <label htmlFor={inputId}>{label}</label>
+                <output htmlFor={inputId}>{forces[key]}{unit}</output>
+                <input
+                  id={inputId}
+                  type="range"
+                  min={min}
+                  max={max}
+                  value={forces[key]}
+                  onChange={(e) => setForces({ ...forces, [key]: e.currentTarget.valueAsNumber })}
+                />
+              </div>
+            );
+          })}
+          <button type="button" onClick={() => setForces(DEFAULT_GRAPH_FORCES)}>初期値に戻す</button>
+        </div>
+      </details>
+    </div>
+  );
 }

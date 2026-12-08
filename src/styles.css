@@ -976,17 +976,67 @@ a {
 .graph-toolbar {
   display: flex;
   align-items: center;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 6px 16px;
   font-size: 14px;
 }
 
-.graph-canvas {
+.graph-stage {
+  position: relative;
   flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+
+.graph-canvas {
   width: 100%;
   height: 100%;
   display: block;
   cursor: grab;
   touch-action: none;
+}
+
+.graph-settings {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  max-width: calc(100% - 16px);
+  max-height: calc(100% - 16px);
+  overflow: auto;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.graph-settings[open] {
+  width: 238px;
+}
+
+.graph-settings summary {
+  padding: 5px 8px;
+  cursor: pointer;
+}
+
+.graph-forces {
+  display: grid;
+  gap: 8px;
+  padding: 4px 8px 8px;
+}
+
+.graph-force {
+  display: grid;
+  grid-template-columns: 1fr auto;
+}
+
+.graph-force output {
+  color: var(--muted);
+}
+
+.graph-force input {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin: 0;
 }
 
 .search-results {
